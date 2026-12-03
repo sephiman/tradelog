@@ -23,7 +23,7 @@ import java.util.SortedMap
 class CoinbaseFuturesConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.coinbaseFutures, mapper) {
+) : ReconstructingConnector(props.connectors.coinbaseFutures, mapper), BalanceConnector {
 
     override val kind = SourceKind.COINBASE_FUTURES
 
@@ -71,6 +71,19 @@ class CoinbaseFuturesConnector(
             exposure[instrument] = size
         }
         return exposure
+    }
+
+    /** Sums the USDC and USDT cash `balance`, which excludes open futures PnL (that sits in `equity`). */
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal {
+        // No `currencies` filter: naming one the account does not hold fails the whole call.
+        val body = rpc("private/get_account_summaries", emptyMap())
+        val summaries = postJson(credentials, JSON_RPC_PATH, body).rows("result.summaries")
+            .filter { it.text(FIELD_CURRENCY)?.uppercase() in STABLECOINS }
+        val balances = summaries.mapNotNull { it.dec(FIELD_BALANCE) }
+        if (balances.isEmpty()) {
+            throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue returned no USDC or USDT balance")
+        }
+        return balances.fold(BigDecimal.ZERO, BigDecimal::add)
     }
 
     override fun fetchFills(creds: ExchangeCredentials, start: Instant, end: Instant): List<RawFill> {
@@ -167,6 +180,8 @@ class CoinbaseFuturesConnector(
         const val PAGE_SIZE = 1000
         const val TOKEN_TTL_MINUTES = 14L
 
+        val STABLECOINS = listOf("USDC", "USDT")
+
         val FIELD_INSTRUMENT = listOf("instrument_name")
         val FIELD_SIZE = listOf("size")
         val FIELD_AMOUNT = listOf("amount")
@@ -175,6 +190,8 @@ class CoinbaseFuturesConnector(
         val FIELD_PROFIT_LOSS = listOf("profit_loss")
         val FIELD_DIRECTION = listOf("direction")
         val FIELD_TIMESTAMP_MS = listOf("timestamp")
+        val FIELD_CURRENCY = listOf("currency")
+        val FIELD_BALANCE = listOf("balance")
 
         val tokens = mutableMapOf<String, Token>()
     }

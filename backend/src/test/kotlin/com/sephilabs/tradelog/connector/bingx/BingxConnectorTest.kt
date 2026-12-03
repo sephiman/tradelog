@@ -2,12 +2,14 @@
 package com.sephilabs.tradelog.connector.bingx
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.ExchangeCredentials
 import com.sephilabs.tradelog.connector.SyncCursor
 import com.sephilabs.tradelog.position.PositionSide
 import com.sun.net.httpserver.HttpServer
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -27,6 +29,7 @@ class BingxConnectorTest {
     private val fillRequests = mutableListOf<Map<String, String>>()
     private var fillsAnswer: (startTs: Long, endTs: Long) -> List<String> = { _, _ -> emptyList() }
     private var positionsAnswer: () -> String = { """{"code":0,"msg":"","data":[]}""" }
+    private var balanceAnswer: () -> String = { """{"code":0,"msg":"","data":[]}""" }
 
     @BeforeEach
     fun startVenue() {
@@ -41,6 +44,7 @@ class BingxConnectorTest {
             respond(exchange, """{"code":0,"msg":"","data":{"fill_orders":[$rows]}}""")
         }
         server.createContext("/openApi/swap/v2/user/positions") { exchange -> respond(exchange, positionsAnswer()) }
+        server.createContext("/openApi/swap/v3/user/balance") { exchange -> respond(exchange, balanceAnswer()) }
         server.start()
     }
 
@@ -187,5 +191,32 @@ class BingxConnectorTest {
         val records = connector().fetchClosedPositions(creds, SyncCursor(), null).records
 
         assertThat(records).hasSize(1)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Account balance
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `returns the stablecoin wallet balance excluding unrealized pnl`() {
+        balanceAnswer = {
+            """{"code":0,"msg":"","data":[
+                {"userId":"116***295","asset":"USDT","balance":"194.8212","equity":"196.7431","unrealizedProfit":"1.9219",
+                 "realisedProfit":"-109.2504","availableMargin":"193.7609","usedMargin":"1.0602","freezedMargin":"0.0000"},
+                {"userId":"116***295","asset":"USDC","balance":"5.1788","equity":"5.1788","unrealizedProfit":"0",
+                 "realisedProfit":"0","availableMargin":"5.1788","usedMargin":"0","freezedMargin":"0"},
+                {"userId":"116***295","asset":"VST","balance":"100000","equity":"100000","unrealizedProfit":"0",
+                 "realisedProfit":"0","availableMargin":"100000","usedMargin":"0","freezedMargin":"0"}]}"""
+        }
+
+        assertThat(connector().fetchBalance(creds)).isEqualByComparingTo("200.0000")
+    }
+
+    @Test
+    fun `a reply without a balance list is reported as unavailable rather than zero`() {
+        balanceAnswer = { """{"code":0,"msg":"","data":null}""" }
+
+        assertThatThrownBy { connector().fetchBalance(creds) }
+            .isInstanceOfSatisfying(AppException::class.java) { assertThat(it.code).isEqualTo("BALANCE_UNAVAILABLE") }
     }
 }

@@ -158,6 +158,11 @@ app:
     snapshot:
       enabled: ${CAPITAL_SNAPSHOT_ENABLED:true}
       cron: ${CAPITAL_SNAPSHOT_CRON:0 20 * * * *}
+    # Reads each opted-in profile's venue balances on its cadence days, as EXCHANGE anchors.
+    # Hourly so a venue that failed (or a day that just began in the user's time zone) is retried.
+    balance:
+      enabled: ${CAPITAL_BALANCE_ENABLED:true}
+      cron: ${CAPITAL_BALANCE_CRON:0 10 * * * *}
   benchmark:
     # Buy-and-hold reference series (Bitcoin, crypto index, MSCI World, S&P 500, Gold) compared
     # against monthly ROI. Global market data from keyless public endpoints — no credentials, and

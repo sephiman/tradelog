@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 import java.math.BigDecimal
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.util.UUID
 
@@ -20,13 +21,35 @@ import java.util.UUID
  *
  * MANUAL rows are the adjustment history: a balance the user asserted for that date. They are
  * ANCHORS — the truth at that date and a hard cut: PnL closed before an anchor no longer counts
- * after it (it is considered settled into that balance). AUTO rows are estimates the background
- * job carries forward from the latest anchor; they are never anchors and may be recomputed.
+ * after it (it is considered settled into that balance). EXCHANGE rows are balances read from the
+ * venue's API: anchors for carrying values forward, but never a cut on ROI (they land daily, and
+ * a daily cut would leave ROI only today's PnL). AUTO rows are estimates the background job
+ * carries forward from the latest anchor; they are never anchors and may be recomputed.
  */
-enum class SnapshotSource { MANUAL, AUTO }
+enum class SnapshotSource {
+    MANUAL,
+    AUTO,
+    EXCHANGE;
 
-/** How often the background job materializes AUTO snapshots for a profile. */
-enum class SnapshotFrequency { DAILY, WEEKLY, MONTHLY }
+    val isAnchor: Boolean get() = this != AUTO
+
+    companion object {
+        val ANCHORS: List<SnapshotSource> = entries.filter { it.isAnchor }
+    }
+}
+
+/** How often the background job materializes AUTO snapshots (and reads balances) for a profile. */
+enum class SnapshotFrequency {
+    DAILY,
+    WEEKLY,
+    MONTHLY;
+
+    fun includes(day: LocalDate): Boolean = when (this) {
+        DAILY -> true
+        WEEKLY -> day.dayOfWeek == DayOfWeek.MONDAY
+        MONTHLY -> day.dayOfMonth == 1
+    }
+}
 
 /**
  * The capital of one exchange within a profile at the START of [snapshotDate] in the owner's time
@@ -57,7 +80,7 @@ class CapitalSnapshot(
     var source: SnapshotSource = SnapshotSource.MANUAL,
 ) : TimestampedEntity()
 
-/** The two configurable risk percentages and the snapshot-job frequency (one row per profile). */
+/** The risk percentages and snapshot settings of one profile (one row per profile). */
 @Entity
 @Table(name = "capital_risk_settings")
 class CapitalRiskSettings(
@@ -74,6 +97,10 @@ class CapitalRiskSettings(
     @Enumerated(EnumType.STRING)
     @Column(name = "snapshot_frequency", nullable = false, length = 16)
     var snapshotFrequency: SnapshotFrequency = SnapshotFrequency.DAILY,
+
+    /** Opt-in: read each venue's balance from its API on cadence days, as EXCHANGE anchors. */
+    @Column(name = "fetch_exchange_balances", nullable = false)
+    var fetchExchangeBalances: Boolean = false,
 ) : TimestampedEntity()
 
 interface CapitalSnapshotRepository : JpaRepository<CapitalSnapshot, UUID> {
@@ -90,6 +117,11 @@ interface CapitalSnapshotRepository : JpaRepository<CapitalSnapshot, UUID> {
         source: SnapshotSource,
     ): List<CapitalSnapshot>
 
+    fun findAllByProfileIdAndSourceInOrderBySnapshotDateDescExchangeAsc(
+        profileId: UUID,
+        sources: Collection<SnapshotSource>,
+    ): List<CapitalSnapshot>
+
     fun findByIdAndProfileId(id: UUID, profileId: UUID): CapitalSnapshot?
 
     fun findAllByProfileIdAndSnapshotDate(profileId: UUID, date: LocalDate): List<CapitalSnapshot>
@@ -97,8 +129,10 @@ interface CapitalSnapshotRepository : JpaRepository<CapitalSnapshot, UUID> {
     fun findByProfileIdAndExchangeAndSnapshotDate(profileId: UUID, exchange: String, date: LocalDate): CapitalSnapshot?
 
     /** Profiles that have at least one anchor — the ones the snapshot job has anything to do for. */
-    @Query("SELECT DISTINCT s.profileId FROM CapitalSnapshot s WHERE s.source = :source")
-    fun findDistinctProfileIdsBySource(@Param("source") source: SnapshotSource): List<UUID>
+    @Query("SELECT DISTINCT s.profileId FROM CapitalSnapshot s WHERE s.source IN :sources")
+    fun findDistinctProfileIdsBySourceIn(@Param("sources") sources: Collection<SnapshotSource>): List<UUID>
 }
 
-interface CapitalRiskSettingsRepository : JpaRepository<CapitalRiskSettings, UUID>
+interface CapitalRiskSettingsRepository : JpaRepository<CapitalRiskSettings, UUID> {
+    fun findAllByFetchExchangeBalancesTrue(): List<CapitalRiskSettings>
+}

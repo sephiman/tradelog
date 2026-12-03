@@ -25,7 +25,7 @@ class CapitalSnapshotJob(
     @Scheduled(cron = "\${app.capital.snapshot.cron:0 20 * * * *}")
     fun run() {
         if (!props.capital.snapshot.enabled) return
-        val profileIds = snapshots.findDistinctProfileIdsBySource(SnapshotSource.MANUAL)
+        val profileIds = snapshots.findDistinctProfileIdsBySourceIn(SnapshotSource.ANCHORS)
         for (profileId in profileIds) {
             runCatching { history.recomputeAutoSnapshots(profileId) }
                 .onFailure { log.warn("Capital snapshot recompute failed for profile {}", profileId, it) }

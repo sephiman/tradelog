@@ -9,7 +9,7 @@ function daysOf(spec: Record<string, Record<string, number>>): SnapshotDay[] {
     values: Object.entries(values).map(([exchange, amount]) => ({
       exchange,
       amount: String(amount),
-      manual: false,
+      source: "AUTO" as const,
     })),
   }));
 }

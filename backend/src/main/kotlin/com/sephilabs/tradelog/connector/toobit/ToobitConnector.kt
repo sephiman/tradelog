@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.toobit
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -21,7 +22,7 @@ import java.util.SortedMap
 class ToobitConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.toobit, mapper, props) {
+) : ClosedPositionConnector(props.connectors.toobit, mapper, props), BalanceConnector {
 
     override val kind = SourceKind.TOOBIT
 
@@ -94,6 +95,19 @@ class ToobitConnector(
         }
     }
 
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(getJson(credentials, PATH_BALANCE))
+
+    /** Sums the USDT-M account's stablecoin rows; `crossUnRealizedPnl` is reported beside `balance`, not in it. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val stables = root.rows(ROW_ROOT).filter { it.text(FIELD_COIN)?.uppercase() in STABLECOINS }
+        if (stables.isEmpty()) throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue balance lists no USDT/USDC")
+        return stables.fold(BigDecimal.ZERO) { sum, row ->
+            sum + (row.dec(FIELD_BALANCE)
+                ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue balance row has no `balance`"))
+        }
+    }
+
     /** Test seam: map a raw history-positions body with explicit contract sizes. */
     internal fun mapRows(node: JsonNode, sizes: ContractSizes): List<PositionRecord> =
         node.rows(ROW_ROOT).mapNotNull { (mapPosition(it, sizes) as? Mapped.Ok)?.value }
@@ -140,6 +154,7 @@ class ToobitConnector(
     private companion object {
         const val PATH_HISTORY = "/api/v1/futures/historyPositions"
         const val PATH_EXCHANGE_INFO = "/api/v1/exchangeInfo"
+        const val PATH_BALANCE = "/api/v1/futures/balance"
         const val LIMIT = 1000 // documented maximum
         const val MAX_PAGES = 100
         const val STATUS_CLOSED = "CLOSED"
@@ -169,5 +184,8 @@ class ToobitConnector(
         val FIELD_OPEN_FEE = listOf("openFee")
         val FIELD_CLOSE_FEE = listOf("closeFee")
         val FIELD_CONTRACT_MULTIPLIER = listOf("contractMultiplier")
+        val STABLECOINS = setOf("USDT", "USDC")
+        val FIELD_COIN = listOf("coin")
+        val FIELD_BALANCE = listOf("balance") // docs don't say whether it excludes uPnL; Binance-style wallet assumed (verify)
     }
 }

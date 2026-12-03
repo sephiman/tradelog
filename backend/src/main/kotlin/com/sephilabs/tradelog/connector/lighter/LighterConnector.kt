@@ -21,7 +21,7 @@ import java.util.*
 class LighterConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.lighter, mapper) {
+) : ReconstructingConnector(props.connectors.lighter, mapper), BalanceConnector {
 
     override val kind = SourceKind.LIGHTER
 
@@ -58,6 +58,19 @@ class LighterConnector(
             exposure[symbol] = size.multiply(BigDecimal.valueOf(sign.toLong()))
         }
         return exposure
+    }
+
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal {
+        val idx = accountIndex(credentials)
+        return parseBalance(getJson(credentials, PATH_ACCOUNT, mapOf("by" to "index", "value" to idx)), idx)
+    }
+
+    /** Test seam: the USDC `collateral` of account [accountIndex], which leaves open positions' uPnL out. */
+    internal fun parseBalance(root: JsonNode, accountIndex: String): BigDecimal {
+        val account = root.rows(ACCOUNT_PATHS).firstOrNull { it.text(FIELD_ACCOUNT_INDEX) == accountIndex }
+            ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue account $accountIndex not in the reply")
+        return account.dec(FIELD_COLLATERAL)
+            ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue account $accountIndex has no collateral")
     }
 
     override fun fetchFills(creds: ExchangeCredentials, start: Instant, end: Instant): List<RawFill> {
@@ -192,6 +205,7 @@ class LighterConnector(
         const val PATH_ORDER_BOOK_DETAILS = "/api/v1/orderBookDetails"
 
         val POSITION_PATHS = listOf("positions", "account.positions")
+        val ACCOUNT_PATHS = listOf("accounts")
         val TRADE_PATHS = listOf("trades")
         val FUNDING_PATHS = listOf("funding", "position_funding")
         val ORDER_BOOK_PATHS = listOf("order_book_details")
@@ -212,5 +226,7 @@ class LighterConnector(
         val FIELD_BID_ACCOUNT_PNL = listOf("bid_account_pnl")
         val FIELD_ASK_ACCOUNT_PNL = listOf("ask_account_pnl")
         val FIELD_FUNDING_AMOUNT = listOf("amount", "usdc")
+        val FIELD_ACCOUNT_INDEX = listOf("account_index", "index")
+        val FIELD_COLLATERAL = listOf("collateral") // (verify) docs give no definition; read as deposits + realized PnL
     }
 }

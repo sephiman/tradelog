@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.mexc
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -21,7 +22,7 @@ import java.util.SortedMap
 class MexcConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.mexc, mapper, props) {
+) : ClosedPositionConnector(props.connectors.mexc, mapper, props), BalanceConnector {
 
     override val kind = SourceKind.MEXC_FUTURES
 
@@ -83,6 +84,20 @@ class MexcConnector(
             Page(rows, (current + 1).takeIf { rows.size >= PAGE_SIZE && current < totalPages })
         }
 
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(getJson(credentials, PATH_ASSETS))
+
+    /** Sums the stablecoin rows; MEXC reports only `equity` (incl. uPnL), so `unrealized` is taken back out. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val stables = root.rows(ROW_ASSETS).filter { it.text(FIELD_CURRENCY)?.uppercase() in STABLECOINS }
+        if (stables.isEmpty()) throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue assets list no USDT/USDC")
+        return stables.fold(BigDecimal.ZERO) { sum, row ->
+            val equity = row.dec(FIELD_EQUITY)
+                ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue asset row has no `equity`")
+            sum + equity - (row.dec(FIELD_UNREALIZED) ?: BigDecimal.ZERO)
+        }
+    }
+
     /** Test seam: map a raw history-positions body with explicit contract sizes. */
     internal fun mapRows(node: JsonNode, sizes: ContractSizes): List<PositionRecord> =
         node.rows(ROW_PATHS).mapNotNull { (mapPosition(it, sizes) as? Mapped.Ok)?.value }
@@ -127,6 +142,7 @@ class MexcConnector(
     private companion object {
         const val PATH_HISTORY = "/api/v1/private/position/list/history_positions"
         const val PATH_DETAIL = "/api/v1/contract/detail"
+        const val PATH_ASSETS = "/api/v1/private/account/assets"
         const val PAGE_SIZE = 100 // documented maximum
         const val MAX_PAGES = 100
         const val STATE_CLOSED = 3
@@ -151,5 +167,10 @@ class MexcConnector(
         val FIELD_CONTRACT_SIZE = listOf("contractSize")
         val FIELD_TOTAL_PAGE = listOf("totalPage")
         val FIELD_CODE = listOf("code")
+        val ROW_ASSETS = listOf("data")
+        val STABLECOINS = setOf("USDT", "USDC")
+        val FIELD_CURRENCY = listOf("currency")
+        val FIELD_EQUITY = listOf("equity")
+        val FIELD_UNREALIZED = listOf("unrealized")
     }
 }

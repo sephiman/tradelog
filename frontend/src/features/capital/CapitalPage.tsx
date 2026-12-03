@@ -291,6 +291,12 @@ function SnapshotsCard({ profileId }: { profileId: string }) {
 
   const days = useMemo(() => [...(data?.days ?? [])].reverse(), [data]);
 
+  const sourceTitle = (source: SnapshotValue["source"] | undefined) => {
+    if (source === "MANUAL") return t("capital.snapshots.manualTitle");
+    if (source === "EXCHANGE") return t("capital.snapshots.exchangeTitle");
+    return undefined;
+  };
+
   const commit = (dayDate: string, exchange: string, input: HTMLInputElement, original: SnapshotValue | undefined) => {
     const next = input.value.trim();
     const orig = toInput(original?.amount ?? null);
@@ -300,7 +306,7 @@ function SnapshotsCard({ profileId }: { profileId: string }) {
     }
     if (next === "") {
       // Clearing a manual value reverts the day to auto-carried; a blank auto cell stays as it was.
-      if (original?.manual) save.mutate({ date: dayDate, entries: [{ exchange, amount: null }] });
+      if (original?.source === "MANUAL") save.mutate({ date: dayDate, entries: [{ exchange, amount: null }] });
       else input.value = orig;
       return;
     }
@@ -358,7 +364,7 @@ function SnapshotsCard({ profileId }: { profileId: string }) {
                         return (
                           <td key={ex} className="py-1.5 pr-3 text-right">
                             <Input
-                              key={`${day.date}-${ex}-${value?.amount ?? ""}-${value?.manual ?? false}`}
+                              key={`${day.date}-${ex}-${value?.amount ?? ""}-${value?.source ?? ""}`}
                               type="number"
                               min="0"
                               step="any"
@@ -366,9 +372,10 @@ function SnapshotsCard({ profileId }: { profileId: string }) {
                               placeholder="0"
                               className={cn(
                                 "ml-auto w-28 px-2 py-1 text-right",
-                                value?.manual && "border-amber-400 dark:border-amber-500",
+                                value?.source === "MANUAL" && "border-amber-400 dark:border-amber-500",
+                                value?.source === "EXCHANGE" && "border-sky-400 dark:border-sky-500",
                               )}
-                              title={value?.manual ? t("capital.snapshots.manualTitle") : undefined}
+                              title={sourceTitle(value?.source)}
                               defaultValue={toInput(value?.amount ?? null)}
                               onBlur={(e) => commit(day.date, ex, e.target, value)}
                             />

@@ -20,7 +20,7 @@ import java.util.*
 class CoinbaseEuFuturesConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.coinbaseEu, mapper) {
+) : ReconstructingConnector(props.connectors.coinbaseEu, mapper), BalanceConnector {
 
     override val kind = SourceKind.COINBASE_EU_FUTURES
 
@@ -89,6 +89,11 @@ class CoinbaseEuFuturesConnector(
         return exposure.ifEmpty { null }
     }
 
+    /** The CFM futures cash balance; `unrealized_pnl` is reported apart from it. USD counts 1:1 with USDT. */
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        getJson(credentials, PATH_BALANCE_SUMMARY).path("balance_summary").path("cfm_usd_balance").dec(FIELD_VALUE)
+            ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue returned no cfm_usd_balance")
+
     override fun fetchFills(creds: ExchangeCredentials, start: Instant, end: Instant): List<RawFill> {
         val out = mutableListOf<RawFill>()
         var cursor: String? = null
@@ -141,6 +146,7 @@ class CoinbaseEuFuturesConnector(
 
     private companion object {
         const val PATH_FILLS = "/api/v3/brokerage/orders/historical/fills"
+        const val PATH_BALANCE_SUMMARY = "/api/v3/brokerage/cfm/balance_summary"
         const val PAGE_LIMIT = 100
         const val MAX_PAGES = 200
 
@@ -154,5 +160,6 @@ class CoinbaseEuFuturesConnector(
         val FIELD_AMOUNT = listOf("amount", "size")
         val FIELD_COMMISSION = listOf("commission")
         val FIELD_TRADE_TIME = listOf("trade_time")
+        val FIELD_VALUE = listOf("value")
     }
 }

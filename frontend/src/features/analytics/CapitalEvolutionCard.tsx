@@ -113,7 +113,7 @@ export function CapitalEvolutionCard({
         const amount = Number(v.amount);
         row[key] = ((row[key] as number | undefined) ?? 0) + amount;
         total += amount;
-        if (v.manual) hasAnchor = true;
+        if (v.source === "MANUAL") hasAnchor = true;
       }
       if (hasAnchor) row[ANCHOR_KEY] = total;
       return row;

@@ -18,6 +18,7 @@ class CapitalService(
     private val settings: CapitalRiskSettingsRepository,
     private val positions: PositionRepository,
     private val dataSources: DataSourceRepository,
+    private val balances: ExchangeBalanceService,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -53,6 +54,8 @@ class CapitalService(
                 pct2 = risk?.riskPct2 ?: DEFAULT_PCT_2,
             ),
             snapshotFrequency = risk?.snapshotFrequency ?: SnapshotFrequency.DAILY,
+            fetchExchangeBalances = risk?.fetchExchangeBalances ?: false,
+            balanceExchanges = balances.balanceVenues(profileId),
             knownExchanges = known,
             hasAnchors = estimates.isNotEmpty(),
             timeZone = history.userTimeZone(profileId),
@@ -72,11 +75,15 @@ class CapitalService(
         val frequencyBefore = row.snapshotFrequency
         val frequencyChanged = frequencyBefore != request.snapshotFrequency
         row.snapshotFrequency = request.snapshotFrequency
+        row.fetchExchangeBalances = request.fetchExchangeBalances
         settings.save(row)
         // A new cadence changes which days the series materializes — re-derive right away rather
         // than leaving the chart stale until the next job run.
         if (frequencyChanged) history.recomputeAutoSnapshots(profileId)
-        log.info("capital_settings_updated snapshotFrequency={}->{}", frequencyBefore, row.snapshotFrequency)
+        log.info(
+            "capital_settings_updated snapshotFrequency={}->{} fetchExchangeBalances={}",
+            frequencyBefore, row.snapshotFrequency, row.fetchExchangeBalances,
+        )
         return overview(profileId)
     }
 

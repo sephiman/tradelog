@@ -13,7 +13,6 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -32,14 +31,15 @@ data class ExchangeEstimate(
 /**
  * The capital-history engine. All rules live here:
  *
- * - An anchor (MANUAL snapshot row) dated D asserts the exchange's capital at the START of day D
+ * - An anchor (MANUAL or EXCHANGE snapshot row) dated D asserts the exchange's capital at the START of day D
  *   in the user's time zone. Trades closed on/after that instant count toward carried values;
- *   trades closed before it are settled into the anchor and never count again (the hard cut).
+ *   for ROI, trades closed before a MANUAL anchor are settled into it and never count again (the
+ *   hard cut); an EXCHANGE anchor re-bases carried values but does not cut ROI.
  * - The carried value at the start of day X is: latest anchor at/before X, plus the net PnL of the
  *   exchange's trades closed from the anchor day's start up to (exclusive) the start of X.
  * - AUTO rows materialize that estimate on the profile's cadence days (daily/weekly/monthly). They
- *   are recomputed whenever an anchor changes and refreshed by the scheduled job; MANUAL rows are
- *   never overwritten by either.
+ *   are recomputed whenever an anchor changes and refreshed by the scheduled job; anchors are
+ *   never overwritten by either, and an EXCHANGE reading never overwrites a MANUAL value.
  * - Stored rows are the absolute source of truth for their date: reads (chart, ROI denominator)
  *   use the stored amount as-is; carry-forward re-derivation only ever starts from an anchor.
  */
@@ -57,14 +57,14 @@ class CapitalHistoryService(
     @Transactional(readOnly = true)
     fun userTimeZone(profileId: UUID): String {
         val profile = profiles.findById(profileId).orElseThrow { AppException.notFound("PROFILE_NOT_FOUND") }
-        return users.findById(profile.userId).map { it.timeZone }.orElse("UTC")
+        return users.findById(profile.userId).orElse(null)?.timeZone ?: "UTC"
     }
 
     @Transactional(readOnly = true)
     fun estimateNow(profileId: UUID): List<ExchangeEstimate> {
         val zone = zoneOf(profileId)
         val today = LocalDate.now(zone)
-        val anchors = manualRows(profileId)
+        val anchors = anchorRows(profileId)
             .filter { !it.snapshotDate.isAfter(today) }
             .groupBy { it.exchange }
             .mapValues { (_, rows) -> rows.maxBy { it.snapshotDate } }
@@ -212,7 +212,7 @@ class CapitalHistoryService(
             SnapshotDayDto(
                 date = date,
                 values = list.sortedBy { it.exchange }
-                    .map { SnapshotValueDto(it.exchange, it.amount, it.source == SnapshotSource.MANUAL) },
+                    .map { SnapshotValueDto(it.exchange, it.amount, it.source) },
             )
         }
         return SnapshotSeriesDto(days = days, exchanges = rows.map { it.exchange }.distinct().sorted())
@@ -229,7 +229,7 @@ class CapitalHistoryService(
         val zone = zoneOf(profileId)
         val toInstant = to ?: Instant.now()
         val toDate = LocalDate.ofInstant(toInstant, zone)
-        val anchorsByExchange = manualRows(profileId)
+        val anchorsByExchange = anchorRows(profileId)
             .filter { (exchange == null || it.exchange == exchange) && !it.snapshotDate.isAfter(toDate) }
             .groupBy { it.exchange }
         if (anchorsByExchange.isEmpty()) return RoiDto(null, null, null, null)
@@ -268,15 +268,16 @@ class CapitalHistoryService(
             }
             if (startCapital == null) continue // no capital at the period start — out of both sides
 
-            val cut = anchors.last() // latest anchor ≤ toDate (the list is already bounded by toDate)
-            val cutStart = cut.snapshotDate.atStartOfDay(zone).toInstant()
+            // Only a manual anchor cuts: it may fold in deposits/withdrawals. The list is bounded by toDate.
+            val cut = anchors.lastOrNull { it.source == SnapshotSource.MANUAL }
+            val cutStart = cut?.snapshotDate?.atStartOfDay(zone)?.toInstant() ?: periodStart
             val lower = maxOf(periodStart, cutStart)
             numerator = numerator.add(
                 exTrades.filter { !it.closedAt.isBefore(lower) && !it.closedAt.isAfter(toInstant) }.sumPnl(),
             )
             denominator = denominator.add(startCapital)
             included = true
-            if (cutStart > periodStart && (cutDate == null || cut.snapshotDate.isAfter(cutDate))) {
+            if (cut != null && cutStart > periodStart && (cutDate == null || cut.snapshotDate.isAfter(cutDate))) {
                 cutDate = cut.snapshotDate
             }
         }
@@ -309,6 +310,30 @@ class CapitalHistoryService(
     }
 
 
+    /** Stores a venue balance read at [fetchedAt] as today's EXCHANGE anchor; false when a manual value wins. */
+    @Transactional
+    fun recordExchangeBalance(profileId: UUID, exchange: String, balance: BigDecimal, fetchedAt: Instant): Boolean {
+        val zone = zoneOf(profileId)
+        val today = LocalDate.ofInstant(fetchedAt, zone)
+        val existing = snapshots.findByProfileIdAndExchangeAndSnapshotDate(profileId, exchange, today)
+        if (existing?.source == SnapshotSource.MANUAL) return false
+
+        // Rows hold the start-of-day value: PnL closed since today began is backed out of the reading.
+        val dayStart = today.atStartOfDay(zone).toInstant()
+        val closedToday = tradesByExchange(profileId, dayStart)[exchange].orEmpty()
+            .filter { !it.closedAt.isAfter(fetchedAt) }
+            .sumPnl()
+        val amount = Usdt.normalize(balance.subtract(closedToday).max(BigDecimal.ZERO))
+        val row = existing ?: CapitalSnapshot(profileId = profileId, exchange = exchange, snapshotDate = today, amount = amount)
+        row.amount = amount
+        row.source = SnapshotSource.EXCHANGE
+        snapshots.save(row)
+        snapshots.flush()
+        recomputeAutoSnapshots(profileId, setOf(exchange))
+        log.info("capital_exchange_balance_recorded exchange={} date={}", exchange, today)
+        return true
+    }
+
     /**
      * Re-derives every AUTO row from the anchors and stored trades: refreshes stale values, fills
      * the profile's cadence days, and drops rows that lost their basis (before the first anchor,
@@ -321,18 +346,17 @@ class CapitalHistoryService(
         var deleted = 0
         val zone = zoneOf(profileId)
         val today = LocalDate.now(zone)
-        val frequency = riskSettings.findById(profileId).map { it.snapshotFrequency }
-            .orElse(SnapshotFrequency.DAILY)
+        val frequency = riskSettings.findById(profileId).orElse(null)?.snapshotFrequency ?: SnapshotFrequency.DAILY
         val rows = snapshots.findAllByProfileIdOrderBySnapshotDateAscExchangeAsc(profileId)
             .filter { onlyExchanges == null || it.exchange in onlyExchanges }
         if (rows.isEmpty()) return RecomputeResult(0, 0, 0)
 
-        val earliestAnchor = rows.filter { it.source == SnapshotSource.MANUAL }.minOfOrNull { it.snapshotDate }
+        val earliestAnchor = rows.filter { it.source.isAnchor }.minOfOrNull { it.snapshotDate }
         val trades = if (earliestAnchor == null) emptyMap()
         else tradesByExchange(profileId, earliestAnchor.atStartOfDay(zone).toInstant())
 
         for ((exchange, exRows) in rows.groupBy { it.exchange }) {
-            val anchors = exRows.filter { it.source == SnapshotSource.MANUAL }
+            val anchors = exRows.filter { it.source.isAnchor }
                 .associateTo(sortedMapOf()) { it.snapshotDate to it.amount }
             val autos = exRows.filter { it.source == SnapshotSource.AUTO }
             if (anchors.isEmpty()) {
@@ -386,7 +410,7 @@ class CapitalHistoryService(
 
     /**
      * Start-of-day values from [first] (which must be an anchor) through [last]:
-     * v[d] = anchor(d) if the day is anchored, else v[d-1] + net PnL closed during d-1.
+     * `v(d) = anchor(d)` if the day is anchored, else `v(d-1) + net PnL closed during d-1`.
      */
     private fun walkDaily(
         first: LocalDate,
@@ -412,12 +436,7 @@ class CapitalHistoryService(
         val days = ArrayList<LocalDate>()
         var day = from
         while (!day.isAfter(to)) {
-            val hit = when (frequency) {
-                SnapshotFrequency.DAILY -> true
-                SnapshotFrequency.WEEKLY -> day.dayOfWeek == DayOfWeek.MONDAY
-                SnapshotFrequency.MONTHLY -> day.dayOfMonth == 1
-            }
-            if (hit) days.add(day)
+            if (frequency.includes(day)) days.add(day)
             day = day.plusDays(1)
         }
         return days
@@ -431,8 +450,8 @@ class CapitalHistoryService(
             .filter { it.exchange != null }
             .groupBy { it.exchange!! }
 
-    private fun manualRows(profileId: UUID) =
-        snapshots.findAllByProfileIdAndSourceOrderBySnapshotDateDescExchangeAsc(profileId, SnapshotSource.MANUAL)
+    private fun anchorRows(profileId: UUID) =
+        snapshots.findAllByProfileIdAndSourceInOrderBySnapshotDateDescExchangeAsc(profileId, SnapshotSource.ANCHORS)
 
     private fun zoneOf(profileId: UUID): ZoneId =
         runCatching { ZoneId.of(userTimeZone(profileId)) }.getOrDefault(ZoneOffset.UTC)

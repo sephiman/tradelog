@@ -114,6 +114,13 @@ data class AppProperties(
 
     data class Capital(
         val snapshot: CapitalSnapshotSchedule = CapitalSnapshotSchedule(),
+        val balance: CapitalBalanceSchedule = CapitalBalanceSchedule(),
+    )
+
+    data class CapitalBalanceSchedule(
+        // Reads venue balances for profiles that opted in; runs before the snapshot recompute.
+        val enabled: Boolean = true,
+        val cron: String = "0 10 * * * *",
     )
 
     data class CapitalSnapshotSchedule(

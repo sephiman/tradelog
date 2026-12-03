@@ -20,7 +20,7 @@ import java.util.*
 class HyperliquidConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.hyperliquid, mapper) {
+) : ReconstructingConnector(props.connectors.hyperliquid, mapper), BalanceConnector {
 
     override val kind = SourceKind.HYPERLIQUID
 
@@ -46,7 +46,7 @@ class HyperliquidConnector(
 
     override fun openExposure(creds: ExchangeCredentials): Map<String, BigDecimal> {
         val address = requireAddress(creds)
-        val root = postInfo(address, "clearinghouseState")
+        val root = clearinghouseState(address)
         val exposure = mutableMapOf<String, BigDecimal>()
         for (row in root.rows(OPEN_POSITION_PATHS)) {
             val position = row.path("position")
@@ -56,6 +56,19 @@ class HyperliquidConnector(
         }
         log.debug("{} open exposure: {}", venue, exposure)
         return exposure
+    }
+
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(clearinghouseState(requireAddress(credentials)))
+
+    /** Test seam: `accountValue` marks open positions to market, so their uPnL is taken back out. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val accountValue = root.path("marginSummary").dec(FIELD_ACCOUNT_VALUE)
+            ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue clearinghouseState has no marginSummary.accountValue")
+        val unrealized = root.rows(OPEN_POSITION_PATHS)
+            .mapNotNull { it.path("position").dec(FIELD_UNREALIZED_PNL) }
+            .fold(BigDecimal.ZERO, BigDecimal::add)
+        return accountValue.subtract(unrealized)
     }
 
     override fun fetchFills(creds: ExchangeCredentials, start: Instant, end: Instant): List<RawFill> {
@@ -104,8 +117,8 @@ class HyperliquidConnector(
         return postJson(ExchangeCredentials(address, ""), PATH_INFO, body)
     }
 
-    private fun postInfo(address: String, type: String): JsonNode =
-        postJson(ExchangeCredentials(address, ""), PATH_INFO, mapOf("type" to type, "user" to address))
+    private fun clearinghouseState(address: String): JsonNode =
+        postJson(ExchangeCredentials(address, ""), PATH_INFO, mapOf("type" to "clearinghouseState", "user" to address))
 
     /** Test seam: map a `userFillsByTime` body into fills, dropping spot and unmappable rows. */
     internal fun mapUserFills(node: JsonNode): List<RawFill> =
@@ -186,5 +199,7 @@ class HyperliquidConnector(
         val FIELD_BUILDER_FEE = listOf("builderFee")
         val FIELD_CLOSED_PNL = listOf("closedPnl")
         val FIELD_USDC = listOf("usdc")
+        val FIELD_ACCOUNT_VALUE = listOf("accountValue")
+        val FIELD_UNREALIZED_PNL = listOf("unrealizedPnl")
     }
 }

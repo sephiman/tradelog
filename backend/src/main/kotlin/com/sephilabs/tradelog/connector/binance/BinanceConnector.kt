@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.binance
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -19,7 +20,7 @@ import java.util.SortedMap
 class BinanceConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.binance, mapper) {
+) : ReconstructingConnector(props.connectors.binance, mapper), BalanceConnector {
 
     override val kind = SourceKind.BINANCE_FUTURES
 
@@ -157,7 +158,24 @@ class BinanceConnector(
             )
         }
 
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(getJson(credentials, PATH_BALANCE))
+
+    /** Test seam: sum the stablecoin `balance` rows, which are wallet balances without unrealized PnL. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val stable = root.rows(ROW_ROOT).filter { it.text(FIELD_ASSET) in STABLE_ASSETS }
+        if (stable.isEmpty()) {
+            throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue reported no USDT/USDC balance")
+        }
+        return stable.fold(BigDecimal.ZERO) { sum, row ->
+            val balance = row.dec(FIELD_BALANCE)
+                ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue balance row has no wallet balance")
+            sum + balance
+        }
+    }
+
     private companion object {
+        const val PATH_BALANCE = "/fapi/v3/balance"
         const val PATH_TRADES = "/fapi/v1/userTrades"
         const val PATH_INCOME = "/fapi/v1/income"
         const val TRADES_LIMIT = 1000
@@ -190,5 +208,9 @@ class BinanceConnector(
         val FIELD_TRADE_ID = listOf("id")
         val FIELD_INCOME_TYPE = listOf("incomeType")
         val FIELD_INCOME = listOf("income")
+        val FIELD_ASSET = listOf("asset")
+        val FIELD_BALANCE = listOf("balance")
+
+        val STABLE_ASSETS = setOf("USDT", "USDC")
     }
 }

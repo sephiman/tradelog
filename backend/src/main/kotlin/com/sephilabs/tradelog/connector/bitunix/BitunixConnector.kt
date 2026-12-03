@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.bitunix
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -18,7 +19,7 @@ import java.util.UUID
 class BitunixConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.bitunix, mapper, props) {
+) : ClosedPositionConnector(props.connectors.bitunix, mapper, props), BalanceConnector {
 
     override val kind = SourceKind.BITUNIX
 
@@ -65,9 +66,19 @@ class BitunixConnector(
             Page(rows, if (rows.size < LIMIT) null else (skip ?: 0) + LIMIT)
         }
 
-    /** Test seam: map a raw `get_history_positions` body, dropping unmappable rows. */
-    internal fun mapPositions(node: JsonNode): List<PositionRecord> =
-        node.rows(ROW_PATHS).mapNotNull { (mapPosition(it) as? Mapped.Ok)?.value }
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(getJson(credentials, PATH_ACCOUNT, mapOf("marginCoin" to MARGIN_COIN)))
+
+    /** Test seam: wallet = available + order-frozen + position margin; `available` leaves out the unrealized PnL. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val data = root.path("data")
+        val row = if (data.isArray) data.firstOrNull { it.text(FIELD_MARGIN_COIN) == MARGIN_COIN } else data.takeIf { it.isObject }
+        val parts = listOf(FIELD_AVAILABLE, FIELD_FROZEN, FIELD_MARGIN).map { row?.dec(it) }
+        if (parts.any { it == null }) {
+            throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue: no readable $MARGIN_COIN account in the reply")
+        }
+        return parts.filterNotNull().fold(BigDecimal.ZERO, BigDecimal::add)
+    }
 
     override fun mapPosition(row: JsonNode): Mapped<PositionRecord> {
         val externalId = row.text(FIELD_ID) ?: return Mapped.Skip("no id")
@@ -106,6 +117,8 @@ class BitunixConnector(
 
     private companion object {
         const val PATH_HISTORY = "/api/v1/futures/position/get_history_positions"
+        const val PATH_ACCOUNT = "/api/v1/futures/account"
+        const val MARGIN_COIN = "USDT" // USDT-M futures
         const val LIMIT = 100
         const val MAX_PAGES = 50
 
@@ -123,5 +136,10 @@ class BitunixConnector(
         val FIELD_PNL = listOf("realizedPNL", "realizedPnl", "pnl", "profit")
         val FIELD_FEE = listOf("fee", "fees", "tradeFee")
         val FIELD_FUNDING = listOf("funding", "fundingFee")
+
+        val FIELD_MARGIN_COIN = listOf("marginCoin")
+        val FIELD_AVAILABLE = listOf("available")
+        val FIELD_FROZEN = listOf("frozen") // locked by open orders
+        val FIELD_MARGIN = listOf("margin") // locked by positions
     }
 }

@@ -3,6 +3,9 @@ import { apiClient } from "./client";
 
 export type SnapshotFrequency = "DAILY" | "WEEKLY" | "MONTHLY";
 
+/** MANUAL = entered by you; EXCHANGE = read from the venue's API; AUTO = carried estimate. */
+export type SnapshotSource = "MANUAL" | "AUTO" | "EXCHANGE";
+
 /** Estimated CURRENT capital of one exchange; amount is null when it has no anchor yet. */
 export interface CapitalEntry {
   exchange: string;
@@ -23,6 +26,9 @@ export interface CapitalOverview {
   total: string;
   riskPercents: RiskPercents;
   snapshotFrequency: SnapshotFrequency;
+  fetchExchangeBalances: boolean;
+  /** Venues whose connected API sources can all report a balance. */
+  balanceExchanges: string[];
   knownExchanges: string[];
   hasAnchors: boolean;
   /** The account's IANA time zone — every day boundary of this feature uses it. */
@@ -32,6 +38,7 @@ export interface CapitalOverview {
 export interface UpdateCapitalSettingsRequest {
   riskPercents: { pct1: string; pct2: string };
   snapshotFrequency: SnapshotFrequency;
+  fetchExchangeBalances: boolean;
 }
 
 /** One anchor: the asserted capital of one exchange at the start of `date`. */
@@ -51,8 +58,8 @@ export interface SaveAdjustmentsRequest {
 export interface SnapshotValue {
   exchange: string;
   amount: string;
-  /** True = an anchor (adjustment / manually edited day); never overwritten by the job. */
-  manual: boolean;
+  /** MANUAL and EXCHANGE values are anchors; the job never overwrites them. */
+  source: SnapshotSource;
 }
 
 export interface SnapshotDay {
@@ -63,6 +70,12 @@ export interface SnapshotDay {
 export interface SnapshotSeries {
   days: SnapshotDay[];
   exchanges: string[];
+}
+
+/** What an on-demand balance fetch did: venues stored, and venues that could not be read. */
+export interface BalanceFetchResult {
+  recorded: string[];
+  failed: string[];
 }
 
 /** What an on-demand snapshot backfill did: AUTO rows written, refreshed, or dropped. */
@@ -157,6 +170,18 @@ export function useBackfillSnapshots(profileId: string) {
     meta: { silentSuccess: true },
     mutationFn: async () =>
       (await apiClient.post<RecomputeResult>(`/profiles/${profileId}/capital/snapshots/backfill`)).data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["capital", profileId] }),
+  });
+}
+
+/** Read every venue's balance from its API now, refreshing today's exchange values. */
+export function useFetchBalances(profileId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    // The caller shows a toast with the venues instead of the generic "Saved".
+    meta: { silentSuccess: true },
+    mutationFn: async () =>
+      (await apiClient.post<BalanceFetchResult>(`/profiles/${profileId}/capital/balances/fetch`)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["capital", profileId] }),
   });
 }

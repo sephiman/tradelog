@@ -601,6 +601,16 @@
       "backfillHint": "Materializa la serie de instantáneas con la frecuencia de arriba, desde tu primer ajuste hasta hoy, y refresca los valores desactualizados — sin esperar a la tarea de fondo. Los valores manuales no se tocan.",
       "backfillNeedsAnchor": "Crea tu primer ajuste en la página Capital para poder rellenar.",
       "backfillDone": "Instantáneas rellenadas: {{created}} creadas, {{updated}} refrescadas",
+      "balances": {
+        "enable": "Leer los saldos de mis exchanges",
+        "hint": "Cada día de instantánea, y tras cada sincronización correcta, la app lee el saldo de tu cartera de futuros (USDT/USDC, sin el PnL no realizado de las posiciones abiertas) con tus claves API de solo lectura y lo guarda como valor de ese día. Así las estimaciones parten del saldo real y los depósitos, retiradas, comisiones y funding dejan de desviarlas. Los valores que introduces a mano siempre ganan. El ROI no cambia: solo tus propios ajustes lo reinician.",
+        "venues": "Exchanges que pueden informar su saldo: {{venues}}",
+        "noVenues": "Ninguno de tus exchanges conectados puede informar su saldo todavía.",
+        "fetchNow": "Leer saldos ahora",
+        "fetching": "Leyendo…",
+        "fetched": "Saldos guardados: {{venues}}",
+        "failed": "No se pudo leer el saldo de: {{venues}}"
+      },
       "timeZoneNote": "Zona horaria activa: {{tz}}. Define los límites de día de instantáneas, ajustes y periodos de ROI — cámbiala en Cuenta, más arriba."
     },
     "changeEmail": "Dirección de correo",
@@ -660,6 +670,7 @@
       "total": "Total",
       "empty": "No hay instantáneas en este rango.",
       "manualTitle": "Valor manual (ancla) — la tarea nunca lo sobrescribe",
+      "exchangeTitle": "Saldo leído del exchange (ancla) — si lo editas pasa a ser un valor manual",
       "deleteDay": "Eliminar la instantánea de este día",
       "deleteDayConfirm": "¿Eliminar la instantánea guardada de este día? Los valores manuales de ese día son ajustes y también se eliminarán — los días posteriores se reestiman desde el ajuste anterior. Los días que coinciden con tu frecuencia de instantáneas se vuelven a crear automáticamente; el borrado solo es permanente para días fuera de la frecuencia actual."
     }

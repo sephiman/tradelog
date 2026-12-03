@@ -25,7 +25,7 @@ import java.util.SortedMap
 class GrvtConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.grvt, mapper, props) {
+) : ClosedPositionConnector(props.connectors.grvt, mapper, props), BalanceConnector {
 
     override val kind = SourceKind.GRVT
 
@@ -85,6 +85,24 @@ class GrvtConnector(
             log.warn("{}: stopped after {} position-history pages", venue, MAX_PAGES)
         }
         return out
+    }
+
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal {
+        val session = sessionFor(credentials)
+        return parseBalance(postJson(credentials, PATH_ACCOUNT_SUMMARY, mapOf("sub_account_id" to session.accountId)))
+    }
+
+    /** Test seam: spot balances are realized funds (`total_equity` adds uPnL on top); USDT and USDC count 1:1. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val result = root.path("result")
+        if (!result.path(FIELD_SPOT_BALANCES).isArray) {
+            throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue account_summary has no spot_balances")
+        }
+        val stables = result.rows(FIELD_SPOT_BALANCES).filter { it.text(FIELD_CURRENCY)?.uppercase() in DOLLAR_QUOTES }
+        return stables.map {
+            it.dec(FIELD_BALANCE)
+                ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue ${it.text(FIELD_CURRENCY)} spot balance is unreadable")
+        }.fold(BigDecimal.ZERO, BigDecimal::add)
     }
 
     /** Test seam: map a `position_history` result body into canonical positions. */
@@ -200,6 +218,7 @@ class GrvtConnector(
     private companion object {
         const val AUTH_BASE_URL = "https://edge.grvt.io"
         const val PATH_POSITION_HISTORY = "/full/v1/position_history"
+        const val PATH_ACCOUNT_SUMMARY = "/full/v1/account_summary"
         const val PAGE_LIMIT = 500
         const val MAX_PAGES = 200
         const val SESSION_TTL_MINUTES = 30L
@@ -224,6 +243,9 @@ class GrvtConnector(
         val FIELD_CUMULATIVE_FEE = listOf("cumulative_fee", "cf")
         val FIELD_CUMULATIVE_FUNDING = listOf("cumulative_realized_funding_payment", "cr")
         val FIELD_LEVERAGE = listOf("leverage", "l")
+        const val FIELD_SPOT_BALANCES = "spot_balances"
+        val FIELD_CURRENCY = listOf("currency")
+        val FIELD_BALANCE = listOf("balance")
 
         val sessions = mutableMapOf<String, Session>()
     }

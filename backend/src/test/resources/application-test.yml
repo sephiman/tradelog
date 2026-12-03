@@ -30,6 +30,10 @@ app:
     username: "mailer"
     password: "not-a-real-password"
     from: "tradelog <noreply@tradelog.test>"
+  capital:
+    # No test may reach an exchange: balance reads are driven explicitly by the tests.
+    balance:
+      enabled: false
   benchmark:
     # No test may reach a price provider: tests seed benchmark_prices directly instead.
     backfill-on-start: false

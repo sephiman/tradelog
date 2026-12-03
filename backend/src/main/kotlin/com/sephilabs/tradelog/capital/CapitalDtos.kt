@@ -41,6 +41,9 @@ data class CapitalOverviewDto(
     @JsonFormat(shape = JsonFormat.Shape.STRING) val total: BigDecimal,
     val riskPercents: RiskPercentsDto,
     val snapshotFrequency: SnapshotFrequency,
+    val fetchExchangeBalances: Boolean,
+    /** Venues whose connected API sources can all report a balance. */
+    val balanceExchanges: List<String>,
     val knownExchanges: List<String>,
     val hasAnchors: Boolean,
     /** The owner's IANA time zone — governs every day boundary used by this feature. */
@@ -56,6 +59,7 @@ data class UpdateCapitalSettingsRequest(
     @field:Valid
     val riskPercents: RiskPercentsInput,
     val snapshotFrequency: SnapshotFrequency = SnapshotFrequency.DAILY,
+    val fetchExchangeBalances: Boolean = false,
 )
 
 /** One anchor (MANUAL snapshot row): the asserted capital of one exchange at the start of [date]. */
@@ -87,11 +91,11 @@ data class PatchAdjustmentRequest(
     val amount: BigDecimal? = null,
 )
 
-/** One exchange's stored value within a snapshot day; [manual] marks it as an anchor. */
+/** One exchange's stored value within a snapshot day; [source] says whether it is an anchor. */
 data class SnapshotValueDto(
     val exchange: String,
     @JsonFormat(shape = JsonFormat.Shape.STRING) val amount: BigDecimal,
-    val manual: Boolean,
+    val source: SnapshotSource,
 )
 
 data class SnapshotDayDto(
@@ -102,6 +106,12 @@ data class SnapshotDayDto(
 data class SnapshotSeriesDto(
     val days: List<SnapshotDayDto>,
     val exchanges: List<String>,
+)
+
+/** What an on-demand balance fetch did: venues stored, and venues that could not be read. */
+data class BalanceFetchResult(
+    val recorded: List<String>,
+    val failed: List<String>,
 )
 
 /** What a snapshot backfill/recompute did: AUTO rows written, refreshed, or dropped. */

@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.bitget
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.position.PositionSide
@@ -19,7 +20,7 @@ abstract class BitgetPositionConnector(
     endpoint: AppProperties.ExchangeEndpoint,
     mapper: ObjectMapper,
     props: AppProperties,
-) : ClosedPositionConnector(endpoint, mapper, props) {
+) : ClosedPositionConnector(endpoint, mapper, props), BalanceConnector {
 
     /** The history endpoint of this API generation. */
     protected abstract val historyPath: String
@@ -102,6 +103,18 @@ abstract class BitgetPositionConnector(
             Page(rows, next?.takeIf { rows.size >= LIMIT })
         }
 
+    /** Sum of the USDT and USDC [amount]s in [rows]; a null [rows] means the venue sent no asset list at all. */
+    protected fun sumStablecoins(rows: List<JsonNode>?, coinKeys: List<String>, amount: (JsonNode) -> BigDecimal?): BigDecimal {
+        if (rows == null) throw balanceUnavailable("no asset list in the reply")
+        return rows
+            .filter { it.text(coinKeys)?.uppercase() in STABLECOINS }
+            .map { amount(it) ?: throw balanceUnavailable("unreadable ${it.text(coinKeys)} balance") }
+            .fold(BigDecimal.ZERO, BigDecimal::add)
+    }
+
+    private fun balanceUnavailable(why: String): AppException =
+        AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue: $why")
+
     /** Test seam: map a raw history-position body of either generation. */
     internal fun mapRows(node: JsonNode): List<PositionRecord> =
         node.rows(ROW_PATHS).mapNotNull { (mapPosition(it) as? Mapped.Ok)?.value }
@@ -145,6 +158,8 @@ abstract class BitgetPositionConnector(
         const val WINDOW_DAYS = 30L // Bitget's maximum span for one request
         const val RETENTION_DAYS = 90L // and how far back it keeps anything at all
         const val MAX_WINDOWS = 4
+
+        val STABLECOINS = setOf("USDT", "USDC")
 
         val ROW_PATHS = listOf("data.list", "data")
         val FIELD_SYMBOL = listOf("symbol")

@@ -2,6 +2,7 @@
 package com.sephilabs.tradelog.sync
 
 import com.sephilabs.tradelog.capital.CapitalHistoryService
+import com.sephilabs.tradelog.capital.ExchangeBalanceService
 import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.ConnectorRegistry
@@ -33,6 +34,7 @@ class SyncService(
     private val props: AppProperties,
     private val metrics: AppMetrics,
     private val capitalHistory: CapitalHistoryService,
+    private val balances: ExchangeBalanceService,
 ) {
     private val log = LoggerFactory.getLogger(SyncService::class.java)
 
@@ -83,6 +85,7 @@ class SyncService(
             metrics.positionsUpserted(ds.kind.name, finished.inserted + finished.updated)
             log.info("Sync success: source={} kind={} inserted={} updated={}", ds.id, ds.kind, finished.inserted, finished.updated)
             refreshCapitalSnapshots(ds.profileId, finished)
+            refreshBalance(ds)
             SyncRunDto.of(finished)
         } catch (e: VenueUnreachableException) {
             // An outage, not a broken source: it keeps its status, so the next sweep retries it.
@@ -111,7 +114,7 @@ class SyncService(
             if (index > 0 && spacingMs > 0) {
                 try {
                     Thread.sleep(spacingMs)
-                } catch (e: InterruptedException) {
+                } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return
                 }
@@ -161,6 +164,12 @@ class SyncService(
         if (run.inserted + run.updated == 0) return
         runCatching { capitalHistory.recomputeAutoSnapshots(profileId) }
             .onFailure { log.warn("Capital snapshot refresh after sync failed for profile {}", profileId, it) }
+    }
+
+    /** The run already succeeded, so a balance read that fails only logs; the hourly job retries it. */
+    private fun refreshBalance(ds: DataSource) {
+        runCatching { balances.refreshAfterSync(ds.profileId, ds.kind) }
+            .onFailure { log.warn("Balance refresh after sync failed for source {}", ds.id, it) }
     }
 
     private fun backfillFloor(): Instant? {

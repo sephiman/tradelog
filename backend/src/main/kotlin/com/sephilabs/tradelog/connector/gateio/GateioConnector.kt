@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.gateio
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -21,7 +22,7 @@ import java.util.SortedMap
 class GateioConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.gateio, mapper, props) {
+) : ClosedPositionConnector(props.connectors.gateio, mapper, props), BalanceConnector {
 
     override val kind = SourceKind.GATEIO_FUTURES
 
@@ -87,6 +88,11 @@ class GateioConnector(
             Page(rows, if (rows.size < LIMIT) null else (offset ?: 0) + LIMIT)
         }
 
+    /** `total` is the classic futures wallet: deposits, realized PnL, fees and funding, excluding unrealized PnL. */
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        getJson(credentials, pathAccount).dec(FIELD_TOTAL)
+            ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue futures account has no `total`")
+
     /** Test seam: map a raw `position_close` body with explicit contract sizes. */
     internal fun mapRows(node: JsonNode, sizes: ContractSizes): List<PositionRecord> =
         node.rows(ROW_PATHS).mapNotNull { (mapPosition(it, sizes) as? Mapped.Ok)?.value }
@@ -136,6 +142,7 @@ class GateioConnector(
         "$contract-${openedAt.toEpochMilli()}-${closedAt.toEpochMilli()}-${side.name.first()}"
 
     private val pathHistory: String get() = "$PREFIX/futures/$SETTLE/position_close"
+    private val pathAccount: String get() = "$PREFIX/futures/$SETTLE/accounts"
 
     private companion object {
         const val PREFIX = "/api/v4"
@@ -159,5 +166,6 @@ class GateioConnector(
         val FIELD_PNL_FUND = listOf("pnl_fund")
         val FIELD_MULTIPLIER = listOf("quanto_multiplier")
         val FIELD_ERROR_LABEL = listOf("label")
+        val FIELD_TOTAL = listOf("total")
     }
 }

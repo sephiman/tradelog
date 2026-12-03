@@ -67,6 +67,8 @@ const capital: CapitalOverview = {
   total: "1000.00",
   riskPercents: { pct1: "1", pct2: "2" },
   snapshotFrequency: "DAILY",
+  fetchExchangeBalances: false,
+  balanceExchanges: [],
   knownExchanges: ["Bybit"],
   hasAnchors: true,
   timeZone: TZ,

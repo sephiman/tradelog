@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import {
   useBackfillSnapshots,
   useCapital,
+  useFetchBalances,
   useUpdateCapitalSettings,
   type SnapshotFrequency,
 } from "@/api/capital";
@@ -20,7 +21,7 @@ function toInput(amount: string | undefined): string {
 }
 
 /**
- * Risk percentages and the snapshot-job frequency. The old per-exchange capital inputs are
+ * Risk percentages, the snapshot-job frequency and the opt-in exchange balance reads. The old per-exchange capital inputs are
  * superseded by the Capital page's adjustment history — this card links there instead.
  */
 export function CapitalRiskCard({ profileId }: { profileId: string }) {
@@ -28,10 +29,12 @@ export function CapitalRiskCard({ profileId }: { profileId: string }) {
   const { data } = useCapital(profileId);
   const updateMut = useUpdateCapitalSettings(profileId);
   const backfillMut = useBackfillSnapshots(profileId);
+  const fetchMut = useFetchBalances(profileId);
 
   const [pct1, setPct1] = useState("");
   const [pct2, setPct2] = useState("");
   const [frequency, setFrequency] = useState<SnapshotFrequency>("DAILY");
+  const [fetchBalances, setFetchBalances] = useState(false);
 
   // Seed the form whenever the server data changes (load, profile switch, post-save refetch).
   useEffect(() => {
@@ -39,6 +42,7 @@ export function CapitalRiskCard({ profileId }: { profileId: string }) {
     setPct1(toInput(data.riskPercents.pct1));
     setPct2(toInput(data.riskPercents.pct2));
     setFrequency(data.snapshotFrequency);
+    setFetchBalances(data.fetchExchangeBalances);
   }, [data]);
 
   if (!data) return null;
@@ -47,12 +51,22 @@ export function CapitalRiskCard({ profileId }: { profileId: string }) {
     updateMut.mutate({
       riskPercents: { pct1: pct1.trim() || "0", pct2: pct2.trim() || "0" },
       snapshotFrequency: frequency,
+      fetchExchangeBalances: fetchBalances,
     });
   };
 
   const onBackfill = () => {
     backfillMut.mutate(undefined, {
       onSuccess: (r) => showToast(t("settings.capital.backfillDone", { created: r.created, updated: r.updated })),
+    });
+  };
+
+  const onFetchNow = () => {
+    fetchMut.mutate(undefined, {
+      onSuccess: (r) => {
+        if (r.recorded.length > 0) showToast(t("settings.capital.balances.fetched", { venues: r.recorded.join(", ") }));
+        if (r.failed.length > 0) showToast(t("settings.capital.balances.failed", { venues: r.failed.join(", ") }));
+      },
     });
   };
 
@@ -130,6 +144,28 @@ export function CapitalRiskCard({ profileId }: { profileId: string }) {
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {data.hasAnchors ? t("settings.capital.backfillHint") : t("settings.capital.backfillNeedsAnchor")}
             </p>
+          </div>
+        </div>
+
+        <div>
+          <label className="inline-flex items-center gap-2">
+            <input type="checkbox" checked={fetchBalances} onChange={(e) => setFetchBalances(e.target.checked)} />
+            {t("settings.capital.balances.enable")}
+          </label>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{t("settings.capital.balances.hint")}</p>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            {data.balanceExchanges.length > 0
+              ? t("settings.capital.balances.venues", { venues: data.balanceExchanges.join(", ") })
+              : t("settings.capital.balances.noVenues")}
+          </p>
+          <div className="mt-3">
+            <Button
+              variant="secondary"
+              onClick={onFetchNow}
+              disabled={fetchMut.isPending || data.balanceExchanges.length === 0}
+            >
+              {fetchMut.isPending ? t("settings.capital.balances.fetching") : t("settings.capital.balances.fetchNow")}
+            </Button>
           </div>
         </div>
 

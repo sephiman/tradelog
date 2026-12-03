@@ -5,6 +5,7 @@ import com.sephilabs.tradelog.IntegrationTestBase
 import com.sephilabs.tradelog.capital.AdjustmentEntryInput
 import com.sephilabs.tradelog.capital.CapitalHistoryService
 import com.sephilabs.tradelog.capital.SaveAdjustmentsRequest
+import com.sephilabs.tradelog.capital.SnapshotSource
 import com.sephilabs.tradelog.connector.PositionRecord
 import com.sephilabs.tradelog.connector.Symbol
 import com.sephilabs.tradelog.datasource.CreateDataSourceRequest
@@ -88,7 +89,7 @@ class CapitalRefreshOnImportIntegrationTest @Autowired constructor(
 
         // The July-1 anchor is the only immutable date: still MANUAL, still 1000.
         val anchorDay = storedValueOn(profileId, LocalDate.of(2026, 7, 1))
-        assertThat(anchorDay.manual).isTrue
+        assertThat(anchorDay.source).isEqualTo(SnapshotSource.MANUAL)
         assertThat(anchorDay.amount).isEqualByComparingTo("1000")
         assertThat(history.listAdjustments(profileId).single().amount).isEqualByComparingTo("1000")
     }

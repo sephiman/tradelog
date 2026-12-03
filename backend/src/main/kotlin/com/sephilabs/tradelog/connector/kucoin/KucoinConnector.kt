@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.kucoin
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -23,7 +24,7 @@ import java.util.SortedMap
 class KucoinConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.kucoin, mapper, props) {
+) : ClosedPositionConnector(props.connectors.kucoin, mapper, props), BalanceConnector {
 
     override val kind = SourceKind.KUCOIN_FUTURES
 
@@ -102,6 +103,20 @@ class KucoinConnector(
             Page(rows, (current + 1).takeIf { rows.isNotEmpty() && current < totalPages })
         }
 
+    /** The overview is per settlement currency, so USDT and USDC margin are read separately and summed. */
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        STABLECOINS.fold(BigDecimal.ZERO) { sum, currency ->
+            sum + parseBalance(getJson(credentials, PATH_OVERVIEW, sortedMapOf("currency" to currency)))
+        }
+
+    /** `accountEquity` = `marginBalance` + `unrealisedPNL`, so the wallet is equity minus the uPnL. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val data = root.path("data")
+        val equity = data.dec(FIELD_EQUITY)
+            ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue account overview has no `accountEquity`")
+        return equity - (data.dec(FIELD_UNREALISED) ?: BigDecimal.ZERO)
+    }
+
     /** Test seam: map a raw history-positions body. */
     internal fun mapRows(node: JsonNode): List<PositionRecord> =
         node.rows(ROW_PATHS).mapNotNull { (mapPosition(it) as? Mapped.Ok)?.value }
@@ -157,6 +172,7 @@ class KucoinConnector(
 
     private companion object {
         const val PATH_HISTORY = "/api/v1/history-positions"
+        const val PATH_OVERVIEW = "/api/v1/account-overview"
         const val SUCCESS_CODE = "200000"
         const val LIMIT = 200
         const val MAX_PAGES = 50
@@ -185,5 +201,8 @@ class KucoinConnector(
         val FIELD_TRADE_FEE = listOf("tradeFee")
         val FIELD_FUNDING_FEE = listOf("fundingFee")
         val FIELD_TOTAL_PAGE = listOf("totalPage")
+        val STABLECOINS = listOf("USDT", "USDC")
+        val FIELD_EQUITY = listOf("accountEquity")
+        val FIELD_UNREALISED = listOf("unrealisedPNL") // formula from KuCoin's legacy docs (verify)
     }
 }

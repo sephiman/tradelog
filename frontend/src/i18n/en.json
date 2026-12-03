@@ -601,6 +601,16 @@
       "backfillHint": "Materializes the snapshot series at the frequency above, from your first adjustment through today, and refreshes stale values — without waiting for the background job. Manual values are never touched.",
       "backfillNeedsAnchor": "Create your first adjustment on the Capital page to enable backfilling.",
       "backfillDone": "Snapshots backfilled: {{created}} created, {{updated}} refreshed",
+      "balances": {
+        "enable": "Read balances from my exchanges",
+        "hint": "On each snapshot day, and after every successful sync, the app reads your futures wallet balance (USDT/USDC, without open positions' unrealized PnL) through your read-only API keys and stores it as that day's value. Your estimates then start from the real balance, so deposits, withdrawals, fees and funding stop drifting it. Values you enter by hand always win. ROI is unaffected: only your own adjustments reset it.",
+        "venues": "Exchanges that can report a balance: {{venues}}",
+        "noVenues": "None of your connected exchanges can report a balance yet.",
+        "fetchNow": "Fetch balances now",
+        "fetching": "Fetching…",
+        "fetched": "Balances stored: {{venues}}",
+        "failed": "Could not read the balance of: {{venues}}"
+      },
       "timeZoneNote": "Active time zone: {{tz}}. It sets the day boundaries for snapshots, adjustments and ROI periods — change it in Account above."
     },
     "changeEmail": "Email address",
@@ -660,6 +670,7 @@
       "total": "Total",
       "empty": "No snapshots in this range.",
       "manualTitle": "Manual value (anchor) — the job never overwrites it",
+      "exchangeTitle": "Balance read from the exchange (anchor) — editing it turns it into a manual value",
       "deleteDay": "Delete this day's snapshot",
       "deleteDayConfirm": "Delete this day's stored snapshot? Manual values on it are adjustments and will be removed too — later days are re-estimated from the previous adjustment. Days matching your snapshot frequency are re-created automatically; deleting is permanent only for days outside the current frequency."
     }

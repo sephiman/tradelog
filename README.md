@@ -104,6 +104,13 @@ anyone running a modified version as a network service must publish the source.
   an anchor, and individual snapshot days can be deleted or reset. Snapshot backfills can also be
   triggered on demand without waiting for the scheduled job. All day boundaries use the **user's time zone**.
   The first adjustment is the starting point: ROI and the capital chart stay empty until it exists.
+- **Balances read from exchanges** (opt-in in Settings → Trading capital & risk): on each snapshot
+  day and after every successful sync, the futures wallet balance (USDT/USDC, without unrealized PnL) of every connected exchange is
+  read through its read-only API key and stored as that day's value — an anchor that re-bases the
+  estimates, but not a hard cut on ROI. Sub-accounts of one exchange are summed; an exchange whose
+  read fails is skipped and retried hourly; manual values always win. A **Fetch balances now** button
+  reads them on demand. Supported: every API connector except Kraken spot (BitMart is closed).
+  `CAPITAL_BALANCE_ENABLED` / `CAPITAL_BALANCE_CRON` control the job.
 - **Trading capital & risk**: the dashboard block shows the **estimated current capital** (per
   exchange and total, derived from the capital history) and the **maximum to lose per trade** at two
   configurable **risk percentages**. It follows the Exchange filter but ignores Period/Origen.

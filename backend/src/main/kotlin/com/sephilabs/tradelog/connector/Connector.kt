@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector
 
 import com.sephilabs.tradelog.datasource.SourceKind
 import java.io.InputStream
+import java.math.BigDecimal
 import java.time.Instant
 
 /**
@@ -28,6 +29,15 @@ interface ApiConnector : Connector {
         cursor: SyncCursor,
         backfillFrom: Instant?,
     ): SyncBatch
+}
+
+/** An API source that can report the account's current balance, for automatic capital snapshots. */
+interface BalanceConnector : ApiConnector {
+    /**
+     * The derivatives account's wallet balance in USDT right now: realized funds only, excluding
+     * unrealized PnL of open positions. Stablecoin balances (USDT, USDC) count 1:1.
+     */
+    fun fetchBalance(credentials: ExchangeCredentials): BigDecimal
 }
 
 /** File-import source with no API (Quantfury PDF "Trading History Report"). */

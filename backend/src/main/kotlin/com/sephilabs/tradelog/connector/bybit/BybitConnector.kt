@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.bybit
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -16,7 +17,7 @@ import java.util.SortedMap
 class BybitConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.bybit, mapper) {
+) : ReconstructingConnector(props.connectors.bybit, mapper), BalanceConnector {
 
     override val kind = SourceKind.BYBIT
 
@@ -123,7 +124,27 @@ class BybitConnector(
         )
     }
 
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(
+            getJson(credentials, PATH_WALLET, mapOf("accountType" to ACCOUNT_TYPE, "coin" to STABLE_COINS.joinToString(","))),
+        )
+
+    /** Test seam: `walletBalance` excludes unrealized PnL but includes spot borrowing, which is not owned funds. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val stable = root.rows(WALLET_PATHS).flatMap { it.rows(COIN_PATHS) }.filter { it.text(FIELD_COIN) in STABLE_COINS }
+        if (stable.isEmpty()) {
+            throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue reported no USDT/USDC wallet")
+        }
+        return stable.fold(BigDecimal.ZERO) { sum, coin ->
+            val wallet = coin.dec(FIELD_WALLET_BALANCE)
+                ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue coin row has no walletBalance")
+            sum + wallet - (coin.dec(FIELD_SPOT_BORROW) ?: BigDecimal.ZERO)
+        }
+    }
+
     private companion object {
+        const val PATH_WALLET = "/v5/account/wallet-balance"
+        const val ACCOUNT_TYPE = "UNIFIED"
         const val PATH_EXECUTIONS = "/v5/execution/list"
         const val CATEGORY = "linear"
         const val RECV_WINDOW = "5000"
@@ -145,5 +166,12 @@ class BybitConnector(
         val FIELD_FEE = listOf("execFee")
         val FIELD_TIME = listOf("execTime")
         val FIELD_EXEC_TYPE = listOf("execType")
+
+        val STABLE_COINS = listOf("USDT", "USDC")
+        val WALLET_PATHS = listOf("result.list")
+        val COIN_PATHS = listOf("coin")
+        val FIELD_COIN = listOf("coin")
+        val FIELD_WALLET_BALANCE = listOf("walletBalance")
+        val FIELD_SPOT_BORROW = listOf("spotBorrow")
     }
 }

@@ -17,6 +17,9 @@ class ConnectorRegistry(connectors: List<Connector>) {
     fun api(kind: SourceKind): ApiConnector =
         get(kind) as? ApiConnector ?: throw AppException.badRequest("CONNECTOR_NOT_API", kind.name)
 
+    /** The balance reader for [kind], or null when that venue cannot report a balance. */
+    fun balance(kind: SourceKind): BalanceConnector? = byKind[kind] as? BalanceConnector
+
     fun file(kind: SourceKind): FileImportConnector =
         get(kind) as? FileImportConnector ?: throw AppException.badRequest("CONNECTOR_NOT_FILE", kind.name)
 }

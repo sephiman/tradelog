@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.okx
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -19,7 +20,7 @@ import java.util.SortedMap
 class OkxConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.okx, mapper, props) {
+) : ClosedPositionConnector(props.connectors.okx, mapper, props), BalanceConnector {
 
     override val kind = SourceKind.OKX
 
@@ -131,7 +132,24 @@ class OkxConnector(
         )
     }
 
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(getJson(credentials, PATH_BALANCE, mapOf("ccy" to LINEAR_QUOTES.joinToString(","))))
+
+    /** Test seam: `cashBal` is the realized cash balance; `eq` would add the positions' `upl`. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val stable = root.rows(ROW_PATHS).flatMap { it.rows(DETAIL_PATHS) }.filter { it.text(FIELD_CCY) in LINEAR_QUOTES }
+        if (stable.isEmpty()) {
+            throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue reported no USDT/USDC balance")
+        }
+        return stable.fold(BigDecimal.ZERO) { sum, detail ->
+            val cash = detail.dec(FIELD_CASH_BAL)
+                ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue balance detail has no cashBal")
+            sum + cash
+        }
+    }
+
     private companion object {
+        const val PATH_BALANCE = "/api/v5/account/balance"
         const val PATH_HISTORY = "/api/v5/account/positions-history"
         const val PATH_INSTRUMENTS = "/api/v5/public/instruments"
         const val INST_TYPE = "SWAP"
@@ -161,5 +179,8 @@ class OkxConnector(
         val FIELD_FUNDING = listOf("fundingFee")
         val FIELD_LIQ_PENALTY = listOf("liqPenalty")
         val FIELD_CT_VAL = listOf("ctVal")
+        val DETAIL_PATHS = listOf("details")
+        val FIELD_CCY = listOf("ccy")
+        val FIELD_CASH_BAL = listOf("cashBal")
     }
 }

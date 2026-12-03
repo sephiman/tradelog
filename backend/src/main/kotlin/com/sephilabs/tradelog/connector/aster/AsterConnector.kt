@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.aster
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -19,7 +20,7 @@ import java.util.*
 class AsterConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.aster, mapper) {
+) : ReconstructingConnector(props.connectors.aster, mapper), BalanceConnector {
 
     override val kind = SourceKind.ASTER
 
@@ -84,6 +85,24 @@ class AsterConnector(
             exposure[symbol] = posAmt
         }
         return exposure
+    }
+
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal {
+        val path = if (isV3(credentials)) PATH_BALANCE_V3 else PATH_BALANCE_V2
+        return parseBalance(getJson(credentials, path))
+    }
+
+    /** Test seam: `balance` is the wallet balance (no uPnL); USDT and USDC rows are summed 1:1. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val stables = root.rows(ROW_ROOT).filter { it.text(FIELD_ASSET)?.uppercase() in BALANCE_ASSETS }
+        val amounts = stables.map {
+            it.dec(FIELD_BALANCE)
+                ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue ${it.text(FIELD_ASSET)} row has no balance")
+        }
+        if (amounts.isEmpty()) {
+            throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue balance reply has no USDT or USDC row")
+        }
+        return amounts.fold(BigDecimal.ZERO, BigDecimal::add)
     }
 
     override fun fetchFills(creds: ExchangeCredentials, start: Instant, end: Instant): List<RawFill> {
@@ -185,6 +204,8 @@ class AsterConnector(
         const val PATH_INCOME_V3 = "/fapi/v3/income"
         const val PATH_POSITION_RISK_V2 = "/fapi/v2/positionRisk"
         const val PATH_POSITION_RISK_V3 = "/fapi/v3/positionRisk"
+        const val PATH_BALANCE_V2 = "/fapi/v2/balance"
+        const val PATH_BALANCE_V3 = "/fapi/v3/balance"
         const val TRADES_LIMIT = 1000
         const val INCOME_LIMIT = 1000
         const val MAX_PAGES = 50
@@ -193,6 +214,7 @@ class AsterConnector(
         const val INCOME_FUNDING = "FUNDING_FEE"
 
         val DOLLAR_QUOTES = setOf("USDT", "USDC", "USD")
+        val BALANCE_ASSETS = setOf("USDT", "USDC")
         val TRADING_INCOME = setOf("REALIZED_PNL", "COMMISSION")
         val ROW_ROOT = listOf("")
 
@@ -208,5 +230,7 @@ class AsterConnector(
         val FIELD_TRADE_ID = listOf("id")
         val FIELD_INCOME_TYPE = listOf("incomeType")
         val FIELD_INCOME = listOf("income")
+        val FIELD_ASSET = listOf("asset")
+        val FIELD_BALANCE = listOf("balance")
     }
 }

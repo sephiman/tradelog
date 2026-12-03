@@ -112,6 +112,7 @@ class ExportService(
             riskPct1 = risk?.riskPct1 ?: CapitalService.DEFAULT_PCT_1,
             riskPct2 = risk?.riskPct2 ?: CapitalService.DEFAULT_PCT_2,
             snapshotFrequency = risk?.snapshotFrequency ?: SnapshotFrequency.DAILY,
+            fetchExchangeBalances = risk?.fetchExchangeBalances ?: false,
             snapshots = rows.map { BackupCapitalSnapshot(it.exchange, it.snapshotDate, it.amount, it.source) },
         )
     }

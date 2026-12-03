@@ -3,6 +3,7 @@ package com.sephilabs.tradelog.connector.bingx
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -18,7 +19,7 @@ import java.util.SortedMap
 class BingxConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.bingx, mapper) {
+) : ReconstructingConnector(props.connectors.bingx, mapper), BalanceConnector {
 
     override val kind = SourceKind.BINGX
 
@@ -124,6 +125,23 @@ class BingxConnector(
         return exposure
     }
 
+    /** The perpetual swap account only: grid bots sit in a Strategy account this API cannot see. */
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(getJson(credentials, PATH_BALANCE))
+
+    /** Test seam: `balance` is the wallet balance; `equity` adds the unrealized PnL. */
+    internal fun parseBalance(root: JsonNode): BigDecimal {
+        val data = root.path("data").takeIf { it.isArray }
+            ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue: no balance list in the reply")
+        return data
+            .filter { it.text(FIELD_ASSET)?.uppercase() in STABLECOINS }
+            .map {
+                it.dec(FIELD_BALANCE)
+                    ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue: unreadable ${it.text(FIELD_ASSET)} balance")
+            }
+            .fold(BigDecimal.ZERO, BigDecimal::add)
+    }
+
     /** Test seam: map a raw `/trade/allFillOrders` body into fills, dropping unmappable rows. */
     internal fun mapFills(node: JsonNode): List<RawFill> =
         node.rows(ROW_PATHS).mapNotNull { (mapFill(it) as? Mapped.Ok)?.value }
@@ -163,11 +181,16 @@ class BingxConnector(
     private companion object {
         const val PATH_FILLS = "/openApi/swap/v2/trade/allFillOrders"
         const val PATH_POSITIONS = "/openApi/swap/v2/user/positions"
+        const val PATH_BALANCE = "/openApi/swap/v3/user/balance"
 
         /** Separates symbol from positionSide in the reconstruction grouping key. */
         const val GROUP_SEP = ' '
 
         val MC = MathContext(34, RoundingMode.HALF_EVEN) // for notional ÷ price → base qty
+
+        val STABLECOINS = setOf("USDT", "USDC")
+        val FIELD_ASSET = listOf("asset")
+        val FIELD_BALANCE = listOf("balance")
 
         val ROW_PATHS = listOf("data", "data.fill_orders", "data.fillOrders", "data.orders")
         val POSITION_ROW_PATHS = listOf("data", "data.positions", "data.list")

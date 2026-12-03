@@ -24,6 +24,7 @@ import java.util.UUID
 class CapitalController(
     private val service: CapitalService,
     private val history: CapitalHistoryService,
+    private val balances: ExchangeBalanceService,
 ) {
 
     @GetMapping
@@ -65,6 +66,10 @@ class CapitalController(
     @PostMapping("/snapshots/backfill")
     fun backfillSnapshots(@PathVariable profileId: UUID): RecomputeResult =
         history.recomputeAutoSnapshots(profileId)
+
+    /** Reads every venue's balance from its API now, refreshing today's EXCHANGE values. */
+    @PostMapping("/balances/fetch")
+    fun fetchBalances(@PathVariable profileId: UUID): BalanceFetchResult = balances.fetchAll(profileId)
 
     @GetMapping("/snapshots")
     fun snapshots(

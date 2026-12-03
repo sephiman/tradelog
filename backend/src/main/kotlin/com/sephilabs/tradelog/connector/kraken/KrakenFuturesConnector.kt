@@ -22,7 +22,7 @@ import java.util.SortedMap
 class KrakenFuturesConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.kraken, mapper) {
+) : ReconstructingConnector(props.connectors.kraken, mapper), BalanceConnector {
 
     override val kind = SourceKind.KRAKEN_FUTURES
 
@@ -113,6 +113,20 @@ class KrakenFuturesConnector(
         return mapped
     }
 
+    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
+        parseBalance(getJson(credentials, PATH_ACCOUNTS))
+
+    /** Sums the dollar holdings of the multi-collateral wallet; `balanceValue` would price in the crypto too. */
+    private fun parseBalance(root: JsonNode): BigDecimal {
+        val currencies = root.path("accounts").path(FLEX_ACCOUNT).path(FIELD_CURRENCIES)
+        if (!currencies.isObject) {
+            throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue returned no flex account balances")
+        }
+        // USD collateral counts 1:1 with USDT, as USDC does; crypto collateral is left out rather than priced.
+        return DOLLAR_CURRENCIES.mapNotNull { currencies.path(it).dec(FIELD_QUANTITY) }
+            .fold(BigDecimal.ZERO, BigDecimal::add)
+    }
+
     /** Test seam: map a raw `/fills` body into fills, dropping unmappable rows. */
     internal fun mapFills(node: JsonNode): List<RawFill> =
         node.rows(ROW_PATHS).mapNotNull { (mapFill(it) as? Mapped.Ok)?.value }
@@ -141,6 +155,7 @@ class KrakenFuturesConnector(
 
     private companion object {
         const val PATH_FILLS = "/derivatives/api/v3/fills"
+        const val PATH_ACCOUNTS = "/derivatives/api/v3/accounts"
         const val DERIVATIVES_PREFIX = "/derivatives"
         const val PAGE_LIMIT = 100 // fixed page size; there is no limit parameter
         const val MAX_PAGES = 200
@@ -153,6 +168,11 @@ class KrakenFuturesConnector(
         const val PREFIX_SEP = "_"
         const val XBT = "XBT"
         const val BTC = "BTC"
+
+        const val FLEX_ACCOUNT = "flex"
+        const val FIELD_CURRENCIES = "currencies"
+        val DOLLAR_CURRENCIES = listOf("USD", "USDT", "USDC")
+        val FIELD_QUANTITY = listOf("quantity")
 
         val ROW_PATHS = listOf("fills")
         val FIELD_RESULT = listOf("result")

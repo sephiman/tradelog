@@ -83,10 +83,11 @@ data class BackupCapital(
     val riskPct1: BigDecimal,
     val riskPct2: BigDecimal,
     val snapshotFrequency: SnapshotFrequency = SnapshotFrequency.DAILY,
+    val fetchExchangeBalances: Boolean = false,
     val snapshots: List<BackupCapitalSnapshot> = emptyList(),
 )
 
-/** One capital snapshot row; MANUAL rows are the adjustment history (anchors), AUTO the estimates. */
+/** One capital snapshot row; MANUAL/EXCHANGE rows are anchors, AUTO the estimates. */
 data class BackupCapitalSnapshot(
     val exchange: String,
     val date: LocalDate,

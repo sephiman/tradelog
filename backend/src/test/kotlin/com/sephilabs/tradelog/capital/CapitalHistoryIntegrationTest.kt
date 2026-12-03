@@ -111,22 +111,22 @@ class CapitalHistoryIntegrationTest @Autowired constructor(
             history.snapshotSeries(profile.id, date, date).days.single().values.single()
 
         // Start-of-day semantics: July 2 carries July 1's PnL; July 3 is unchanged; July 4 carries the loss.
-        assertThat(valueOn(LocalDate.of(2026, 7, 1)).manual).isTrue
+        assertThat(valueOn(LocalDate.of(2026, 7, 1)).source).isEqualTo(SnapshotSource.MANUAL)
         assertThat(valueOn(LocalDate.of(2026, 7, 2)).amount).isEqualByComparingTo("1100")
-        assertThat(valueOn(LocalDate.of(2026, 7, 2)).manual).isFalse
+        assertThat(valueOn(LocalDate.of(2026, 7, 2)).source).isEqualTo(SnapshotSource.AUTO)
         assertThat(valueOn(LocalDate.of(2026, 7, 3)).amount).isEqualByComparingTo("1100")
         assertThat(valueOn(LocalDate.of(2026, 7, 4)).amount).isEqualByComparingTo("1070")
 
         // Manually editing a snapshot day turns it into an anchor and re-bases what follows.
         anchor(profile.id, LocalDate.of(2026, 7, 3), "Bitunix", "5000")
-        assertThat(valueOn(LocalDate.of(2026, 7, 3)).manual).isTrue
+        assertThat(valueOn(LocalDate.of(2026, 7, 3)).source).isEqualTo(SnapshotSource.MANUAL)
         assertThat(valueOn(LocalDate.of(2026, 7, 4)).amount).isEqualByComparingTo("4970")
-        assertThat(valueOn(LocalDate.of(2026, 7, 4)).manual).isFalse
+        assertThat(valueOn(LocalDate.of(2026, 7, 4)).source).isEqualTo(SnapshotSource.AUTO)
 
         // The job's recompute never overwrites the manual value.
         history.recomputeAutoSnapshots(profile.id)
         assertThat(valueOn(LocalDate.of(2026, 7, 3)).amount).isEqualByComparingTo("5000")
-        assertThat(valueOn(LocalDate.of(2026, 7, 3)).manual).isTrue
+        assertThat(valueOn(LocalDate.of(2026, 7, 3)).source).isEqualTo(SnapshotSource.MANUAL)
 
         // Removing the manual value reverts the day to auto-carried.
         history.saveAdjustments(
@@ -134,7 +134,7 @@ class CapitalHistoryIntegrationTest @Autowired constructor(
             SaveAdjustmentsRequest(LocalDate.of(2026, 7, 3), listOf(AdjustmentEntryInput("Bitunix", null))),
         )
         assertThat(valueOn(LocalDate.of(2026, 7, 3)).amount).isEqualByComparingTo("1100")
-        assertThat(valueOn(LocalDate.of(2026, 7, 3)).manual).isFalse
+        assertThat(valueOn(LocalDate.of(2026, 7, 3)).source).isEqualTo(SnapshotSource.AUTO)
         assertThat(valueOn(LocalDate.of(2026, 7, 4)).amount).isEqualByComparingTo("1070")
     }
 
@@ -148,7 +148,7 @@ class CapitalHistoryIntegrationTest @Autowired constructor(
         anchor(profile.id, LocalDate.of(2026, 7, 1), "Bitunix", "1000") // a Wednesday
 
         val series = history.snapshotSeries(profile.id, null, null)
-        val autoDates = series.days.filter { day -> day.values.none { it.manual } }.map { it.date }
+        val autoDates = series.days.filter { day -> day.values.none { it.source == SnapshotSource.MANUAL } }.map { it.date }
         assertThat(autoDates).isNotEmpty
         assertThat(autoDates).allMatch { it.dayOfWeek == DayOfWeek.MONDAY }
         assertThat(autoDates).contains(LocalDate.of(2026, 7, 6), LocalDate.of(2026, 7, 13))
@@ -221,7 +221,7 @@ class CapitalHistoryIntegrationTest @Autowired constructor(
         history.deleteSnapshotDay(profile.id, LocalDate.of(2026, 7, 6))
         val monday = dayRows(LocalDate.of(2026, 7, 6)).single().values.single()
         assertThat(monday.amount).isEqualByComparingTo("1100")
-        assertThat(monday.manual).isFalse
+        assertThat(monday.source).isEqualTo(SnapshotSource.AUTO)
 
         // Deleting a day with a MANUAL value removes the anchor and re-bases what follows.
         anchor(profile.id, LocalDate.of(2026, 7, 6), "Bitunix", "5000")
@@ -363,5 +363,60 @@ class CapitalHistoryIntegrationTest @Autowired constructor(
         assertThat(july.startCapital).isEqualByComparingTo("1000")
         assertThat(july.netPnl).isEqualByComparingTo("250")
     }
-}
 
+    @Test
+    fun `an exchange balance backs out pnl closed earlier today and re-bases the carried estimate`() {
+        val (profile, dsId) = newProfile()
+        anchor(profile.id, LocalDate.of(2026, 7, 1), "Bitunix", "1000")
+        // July 3 in Madrid starts at 2026-07-02T22:00Z; this trade closed that morning, before the read.
+        trade(profile.id, dsId, Instant.parse("2026-07-03T08:00:00Z"), "50")
+
+        val written = history.recordExchangeBalance(
+            profile.id, "Bitunix", BigDecimal("1250"), Instant.parse("2026-07-03T12:00:00Z"),
+        )
+
+        assertThat(written).isTrue
+        val july3 = storedOn(profile.id, LocalDate.of(2026, 7, 3))
+        assertThat(july3.source).isEqualTo(SnapshotSource.EXCHANGE)
+        assertThat(july3.amount).isEqualByComparingTo("1200")
+        assertThat(storedOn(profile.id, LocalDate.of(2026, 7, 4)).amount).isEqualByComparingTo("1250")
+        assertThat(history.estimateNow(profile.id).single().amount).isEqualByComparingTo("1250")
+        // An exchange reading is not an adjustment the user made.
+        assertThat(history.listAdjustments(profile.id)).hasSize(1)
+    }
+
+    @Test
+    fun `a manual value on the same day wins over an exchange balance`() {
+        val (profile, _) = newProfile()
+        anchor(profile.id, LocalDate.of(2026, 7, 3), "Bitunix", "1000")
+
+        val written = history.recordExchangeBalance(
+            profile.id, "Bitunix", BigDecimal("4321"), Instant.parse("2026-07-03T12:00:00Z"),
+        )
+
+        assertThat(written).isFalse
+        val july3 = storedOn(profile.id, LocalDate.of(2026, 7, 3))
+        assertThat(july3.source).isEqualTo(SnapshotSource.MANUAL)
+        assertThat(july3.amount).isEqualByComparingTo("1000")
+    }
+
+    @Test
+    fun `an exchange balance inside the period does not cut roi`() {
+        val (profile, dsId) = newProfile()
+        anchor(profile.id, LocalDate.of(2026, 7, 1), "Bitunix", "1000")
+        trade(profile.id, dsId, Instant.parse("2026-07-02T10:00:00Z"), "100")
+        history.recordExchangeBalance(profile.id, "Bitunix", BigDecimal("1100"), Instant.parse("2026-07-03T06:00:00Z"))
+        trade(profile.id, dsId, Instant.parse("2026-07-04T10:00:00Z"), "50")
+
+        val roi = history.roi(
+            profile.id, Instant.parse("2026-06-30T22:00:00Z"), Instant.parse("2026-07-10T21:59:59Z"), null,
+        )
+
+        assertThat(roi.startCapital).isEqualByComparingTo("1000")
+        assertThat(roi.netPnl).isEqualByComparingTo("150")
+        assertThat(roi.cutDate).isNull()
+    }
+
+    private fun storedOn(profileId: UUID, date: LocalDate): SnapshotValueDto =
+        history.snapshotSeries(profileId, date, date).days.single().values.single()
+}
