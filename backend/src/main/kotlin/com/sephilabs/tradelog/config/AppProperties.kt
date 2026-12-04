@@ -184,6 +184,7 @@ data class AppProperties(
         val mexc: ExchangeEndpoint = ExchangeEndpoint("https://contract.mexc.com"),
         val kucoin: ExchangeEndpoint = ExchangeEndpoint("https://api-futures.kucoin.com"),
         val toobit: ExchangeEndpoint = ExchangeEndpoint("https://api.toobit.com"),
+        val pionex: ExchangeEndpoint = ExchangeEndpoint("https://api.pionex.com"),
         /** Coinbase International perpetuals on the Deribit/Starbase gateway (JSON-RPC 2.0). */
         val coinbaseFutures: ExchangeEndpoint = ExchangeEndpoint("https://drb.coinbase.com"),
         /** Coinbase Advanced Trade v3 REST (EU / CFM futures). */

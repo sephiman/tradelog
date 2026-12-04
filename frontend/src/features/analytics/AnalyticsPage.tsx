@@ -4,6 +4,8 @@ import { useClosedPositions } from "@/api/analytics";
 import { usePositionExchanges } from "@/api/positions";
 import { useTaxonomy } from "@/api/taxonomy";
 import { useAiOn } from "@/api/ai";
+import { useDataSources } from "@/api/dataSources";
+import { hasRunningBots } from "@/lib/sourceKinds";
 import { useActiveProfile } from "@/features/profiles/ActiveProfile";
 import { useAuth } from "@/auth/AuthContext";
 import { Card, CardBody } from "@/components/ui/primitives";
@@ -22,6 +24,7 @@ import { MostTradedCard, MostProfitableCard, LeastProfitableCard } from "./Pairs
 import { FeesCard, CumulativeFeesCard, FeeRatioCard } from "./FeesView";
 import { CapitalRiskView } from "./CapitalRiskView";
 import { CapitalEvolutionCard } from "./CapitalEvolutionCard";
+import { RunningBotsCard } from "./RunningBotsCard";
 import { AiAnalysisView } from "./AiAnalysisView";
 import type { ClosedPosition } from "@/api/analytics";
 
@@ -48,8 +51,12 @@ export function AnalyticsPage() {
     [taxonomy],
   );
   const filters = useAnalyticsFilters();
-  const [view, setView] = useState<ViewKey>("all");
+  const [selectedView, setView] = useState<ViewKey>("all");
   const aiSettings = useAiOn();
+  const { data: sources = [] } = useDataSources(activeProfileId);
+  const hasBotVenue = sources.some((s) => hasRunningBots(s.kind) && s.status !== "DISABLED");
+  // A profile switch can remove the Bots tab while it is selected; fall back rather than show a blank tab.
+  const view: ViewKey = selectedView === "bots" && !hasBotVenue ? "all" : selectedView;
 
   // Two month-navs are shared across paired cards so they stay in sync: Activity ↔ PnL per day, and
   // Fees ↔ Fee ratio. Calendar and Monthly summary own their own period state.
@@ -94,7 +101,7 @@ export function AnalyticsPage() {
       <ViewTabs
         value={view}
         onChange={setView}
-        keys={aiSettings ? [...VIEW_KEYS, "ai"] : VIEW_KEYS}
+        keys={[...VIEW_KEYS, ...(hasBotVenue ? (["bots"] as const) : []), ...(aiSettings ? (["ai"] as const) : [])]}
       />
 
       {/* Capital & risk is a current balance: independent of trade history and the Period/Origen
@@ -102,6 +109,9 @@ export function AnalyticsPage() {
           The AI tab works off the current filter state, so it renders like capital — first. */}
       {view === "ai" ? (
         aiView
+      ) : view === "bots" ? (
+        // Running bots are read from the exchange, independent of trade history: only on their own tab.
+        <RunningBotsCard profileId={activeProfileId} exchange={filters.exchange} />
       ) : view === "capital" ? (
         <div className="space-y-6">
           {capital}

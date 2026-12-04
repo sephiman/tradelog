@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/cn";
 
-export type ViewKey = "all" | "summary" | "performance" | "behavior" | "streaks" | "pairs" | "fees" | "capital" | "ai";
+export type ViewKey = "all" | "summary" | "performance" | "behavior" | "streaks" | "pairs" | "fees" | "capital" | "bots" | "ai";
 
 export const VIEW_KEYS: ViewKey[] = ["all", "summary", "performance", "behavior", "streaks", "pairs", "fees", "capital"];
 
@@ -12,7 +12,7 @@ export function ViewTabs({
 }: {
   value: ViewKey;
   onChange: (v: ViewKey) => void;
-  /** [keys] extend the built-in tabs; the AI tab appears only for a user who opted in. */
+  /** [keys] extend the built-in tabs; Bots appears only with a bot venue, AI only for a user who opted in. */
   keys?: ViewKey[];
 }) {
   const { t } = useTranslation();

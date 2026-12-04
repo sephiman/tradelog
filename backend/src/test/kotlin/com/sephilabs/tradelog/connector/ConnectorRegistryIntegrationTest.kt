@@ -49,6 +49,7 @@ class ConnectorRegistryIntegrationTest @Autowired constructor(
             SourceKind.MEXC_FUTURES to "BTC_USDT",
             SourceKind.KUCOIN_FUTURES to "XBTUSDTM",
             SourceKind.TOOBIT to "BTC-SWAP-USDT",
+            SourceKind.PIONEX to "BTC.PERP/USDT",
             SourceKind.COINBASE_FUTURES to "BTC_USDC-PERPETUAL",
             SourceKind.COINBASE_EU_FUTURES to "BTC-PERP-INTX",
             SourceKind.HYPERLIQUID to "BTC",

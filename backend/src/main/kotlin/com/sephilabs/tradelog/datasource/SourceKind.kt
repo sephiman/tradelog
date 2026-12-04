@@ -29,6 +29,9 @@ enum class SourceKind {
     KUCOIN_FUTURES,
     TOOBIT,
 
+    /** Pionex closed trading bots (grids), not hand-placed trades. */
+    PIONEX,
+
     /** Coinbase International perpetuals on the Deribit/Starbase gateway. */
     COINBASE_FUTURES,
 
@@ -99,6 +102,7 @@ enum class SourceKind {
             MEXC_FUTURES -> "MEXC"
             KUCOIN_FUTURES -> "KuCoin"
             TOOBIT -> "Toobit"
+            PIONEX -> "Pionex"
             COINBASE_FUTURES, COINBASE_EU_FUTURES -> "Coinbase"
             HYPERLIQUID -> "Hyperliquid"
             ASTER -> "Aster"

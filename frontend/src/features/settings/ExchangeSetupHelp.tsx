@@ -54,6 +54,9 @@ const SETUP_LINKS: Partial<Record<SourceKind, { console?: string; docs?: string 
     console: "https://www.toobit.com/user/sub-api",
     docs: "https://www.toobit.com/support/toobit-api-key-creation-guide",
   },
+  PIONEX: {
+    docs: "https://www.pionex.com/docs/api-docs/references/api-key-guide",
+  },
   COINBASE_FUTURES: {
     console: "https://portal.cdp.coinbase.com/access/api",
     docs: "https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/guides/derivatives/technical",

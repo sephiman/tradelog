@@ -4,7 +4,7 @@ A self-hosted, multi-user, multi-profile **crypto-futures trading journal**. It 
 positions** over REST from **Binance**, **Bybit**, **OKX**, **Bitget** (UTA and classic), **Bitunix**,
 **BingX**, **BitMart**, **Kraken Futures**, **Kraken spot**, **Gate.io**, **MEXC**,
 **KuCoin Futures**, **Toobit**, **Coinbase** (global Deribit gateway and EU/CFM v3 REST),
-**Hyperliquid**, **Aster**, **Lighter** and **GRVT**, imports **Quantfury**
+**Hyperliquid**, **Aster**, **Lighter** and **GRVT**, imports closed trading bots from **Pionex**, imports **Quantfury**
 from its exported **PDF** "Trading History Report" and anything else from a **canonical Journal CSV**,
 organises everything by **profiles** (personal trading and bot strategies), and lets you annotate
 positions to analyse how you trade.
@@ -34,7 +34,7 @@ anyone running a modified version as a network service must publish the source.
 
 - **Profiles** (`PERSONAL` / `BOT`), each owning its own data sources (1:N). Profiles are private to
   one user and never shared. Each bot strategy lives on its own sub-account / API key.
-- **Twenty-two sources behind one connector abstraction** — adding a source is a new module, not a core
+- **Twenty-three sources behind one connector abstraction** — adding a source is a new module, not a core
   change. Every exchange falls into one of two shapes, and each shape's hard-won logic lives in one
   shared base class rather than in each connector:
   - **Closed-position venues** — the exchange serves finished positions with realized PnL, so each row
@@ -50,6 +50,8 @@ anyone running a modified version as a network service must publish the source.
     **Coinbase** (both the global Deribit gateway and the EU/CFM v3 REST; PnL derived from leg prices),
     **Hyperliquid** (address-only, USDC perpetuals), **Aster** (V1 HMAC or V3 Pro API Agent signing),
     **Lighter** (read-only token).
+  - **Bot venues** — **Pionex**: each finished trading bot (futures grid, cross-margin futures grid,
+    spot grid) becomes one grid run with Pionex's own profit, fees and funding.
   - **Quantfury** — parses the exported **PDF**; no public API.
   - **Journal CSV** — manual import in tradelog's canonical format, for hand-kept journals or dead
     exchanges.
@@ -72,6 +74,14 @@ anyone running a modified version as a network service must publish the source.
   automatic **on login** (async, rate-limited per exchange), a **nightly scheduled sweep** of every
   active API source (default 04:00, `SYNC_SCHEDULE_CRON`), **manual** (per source or all), and the
   **Quantfury PDF upload**.
+- **Running bots** (dashboard, **Bots** tab — shown only for profiles with a **Pionex** source): lists
+  the bots still running — pair, type, direction, leverage, how long each has run, investment, profit,
+  ROI, grid profit and volume, with a total for USDT/USDC bots. Every figure is the bot's **total since
+  it started**, so the Period and Origin filters do not apply to it (Exchange does). It is read from
+  Pionex when the tab first opens and afterwards only when you press **Refresh**: nothing is polled or
+  stored. Figures are Pionex's own — realized profit for cross-margin futures grids, profit
+  including the floating result for spot grids — and an isolated futures grid, whose API reports no
+  profit or volume, shows "—" rather than a made-up zero. A source whose read fails is named on the card.
 - **Manual entry**: **Add by hand** on the Positions page records what no API serves — a venue that is
   gone, or a **futures grid bot** (BingX runs those in a separate Strategy account its API does not
   expose). Two forms behind one button:
@@ -110,6 +120,9 @@ anyone running a modified version as a network service must publish the source.
   estimates, but not a hard cut on ROI. Sub-accounts of one exchange are summed; an exchange whose
   read fails is skipped and retried hourly; manual values always win. A **Fetch balances now** button
   reads them on demand. Supported: every API connector except Kraken spot (BitMart is closed).
+  **Pionex** is the exception to "futures wallet only": its value is the whole wallet valued in USDT,
+  bot account included, because that is where its bots keep the money — so it moves with the bots'
+  unrealized result too.
   `CAPITAL_BALANCE_ENABLED` / `CAPITAL_BALANCE_CRON` control the job.
 - **Trading capital & risk**: the dashboard block shows the **estimated current capital** (per
   exchange and total, derived from the capital history) and the **maximum to lose per trade** at two
@@ -188,6 +201,12 @@ cursor.
 - **Toobit** reports each closed position in contracts, so the quantity is scaled by the contract
   multiplier from its public exchange info, and its `realizedPnL` is already net of the opening and
   closing fees, so the gross is backed out. Its history endpoint itemises no funding, so none is recorded.
+- **Pionex** is read through its Bot API (`/api/v1/bot/orders?status=finished`), not its trade history:
+  its closed-position endpoint carries no PnL or fees, so hand-placed Pionex trades are not imported.
+  Cross-margin futures grids and spot grids report their profit, fees and funding directly. An
+  **isolated futures grid** reports no profit figure, so its result is derived as the amount returned at
+  close plus profit withdrawn, minus investment and extra margin. Neutral grids are stored as LONG with
+  a note saying so; copy-trading bots and bots that failed before trading are skipped.
 - **Kraken Futures** is its own platform with its own signing scheme. Only linear perpetuals (`PF_`) are
   imported, and no fee is recorded at all — Kraken documents that the fee values these endpoints return
   no longer reflect what was charged, and `realized_pnl` is null on any paged request, so PnL comes from
@@ -347,6 +366,7 @@ History coverage differs **per source** — it's a limit of each platform, not o
 | **Gate.io** | As far as Gate retains | Closed positions, already flat-to-flat, with PnL pre-split into trading result / funding / fees |
 | **MEXC** | As far as MEXC retains | Closed positions with PnL and fees. **MEXC restricts futures API access**, so a new key may simply be refused |
 | **KuCoin Futures** | **Last 3 months** (7 per request) | Closed positions. Quantity is *derived* from the PnL and prices — this endpoint reports no size |
+| **Pionex** | Every finished bot Pionex lists | Closed trading bots only (futures grid, cross-margin futures grid, spot grid), one grid run each. No hand-placed trades. Isolated futures grid PnL is derived (returned + withdrawn − invested) — check one against Pionex's screen |
 | **Toobit** | As far as Toobit retains | Closed positions, sized in contracts and scaled by the contract multiplier. PnL and fees from Toobit; funding is not itemised. Every API key **expires 90 days** after creation |
 | **Kraken Futures** | As far as Kraken retains | Its own platform and auth. Linear perpetuals (`PF_`) only. **Fees are not imported** — Kraken states its API fee values no longer reflect what was charged |
 | **Kraken** (spot) | Effectively all of it | A different account and balance from Kraken Futures. Positions are rebuilt from trade history, so a holding never fully sold does not appear until it is closed. Real fees; no funding; PnL in the pair's quote currency (often USD/EUR, never converted) |
@@ -376,7 +396,7 @@ So for **BingX**, sync it regularly — anything older than ~30 days is gone for
 ### Exchanges (API)
 
 The same three steps for every exchange — Binance, Bybit, OKX, Bitget, Bitget Classic, Bitunix,
-BingX, BitMart, Kraken Futures, Kraken spot, Gate.io, MEXC, KuCoin Futures, Toobit, Coinbase,
+BingX, BitMart, Kraken Futures, Kraken spot, Gate.io, MEXC, KuCoin Futures, Toobit, Pionex, Coinbase,
 Hyperliquid, Aster, Lighter and GRVT:
 
 1. On the exchange, create an API key with **read-only** permissions — **no trading and no
@@ -425,6 +445,8 @@ Per-exchange notes worth knowing before you connect:
 - **Toobit** keys expire **90 days** after creation regardless of their settings, so a source that starts
   failing with a credentials error needs a fresh key via **Replace credentials**. Its history endpoint
   reports PnL net of fees and carries no funding line, so funding is not itemised for Toobit.
+- **Pionex** needs only **Enable reading** on the key. Only finished bots are imported; a bot appears
+  after the first sync following its close.
 - **BitMart**'s private reads are keyed, not signed, so only the API key is actually used — and it
   **closes on 2026-08-26** (see above).
 - **Coinbase** is split into two source kinds because retail futures access varies by region and API
@@ -493,7 +515,7 @@ and editing a synced trade protects it against being overwritten by the next syn
 
 A **closed grid bot** has its own tab in that dialog rather than being encoded as a trade: it reports the
 PnL figure the venue showed and leaves entry price, exit price and quantity empty, because a run of
-hundreds of matched orders has no single one. Put the venue on its own (e.g. `BingX Strategy`, since that
+hundreds of matched orders has no single one. Pionex bots arrive this way automatically. Put the venue on its own (e.g. `BingX Strategy`, since that
 account holds separate money) and tag it *Grid bot* to keep it filterable. The Journal CSV has no columns
 for a grid run — use the form.
 
@@ -575,8 +597,8 @@ TRADELOG_REAL_PDF=/path/to/report.pdf \
 - The **BitMart** connector follows the same fill-reconstruction path as BingX (PnL/fees taken from
   the fill payload, mapping verified against BitMart's official SDK); history depth depends on how
   far back its fill API still serves data. BitMart **closes on 2026-08-26** — see above.
-- The **sixteen newer sources** (Binance, Bybit, OKX, Bitget, Bitget Classic, Kraken Futures, Kraken spot,
-  Gate.io, MEXC, KuCoin Futures, Toobit, Coinbase, Hyperliquid, Aster, Lighter, GRVT) were built against
+- The **seventeen newer sources** (Binance, Bybit, OKX, Bitget, Bitget Classic, Kraken Futures, Kraken spot,
+  Gate.io, MEXC, KuCoin Futures, Toobit, Pionex, Coinbase, Hyperliquid, Aster, Lighter, GRVT) were built against
   each venue's current official API documentation, with the endpoint, pagination model, symbol format
   and money semantics verified per exchange before any code was written. Their field mappings are
   unit-tested against representative payloads — each one asserting that net PnL derives back to the

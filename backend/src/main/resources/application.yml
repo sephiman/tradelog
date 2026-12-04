@@ -236,3 +236,6 @@ app:
     toobit:
       base-url: ${TOOBIT_BASE_URL:https://api.toobit.com}
       timeout-ms: ${TOOBIT_TIMEOUT_MS:10000}
+    pionex:
+      base-url: ${PIONEX_BASE_URL:https://api.pionex.com}
+      timeout-ms: ${PIONEX_TIMEOUT_MS:10000}

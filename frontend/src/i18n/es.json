@@ -237,6 +237,7 @@
       "MEXC_FUTURES": "Posiciones cerradas con PnL y apalancamiento. Nota: MEXC restringe el acceso a la API de futuros, así que una clave nueva puede ser rechazada — si la sincronización falla con un error de permisos, ese límite es la causa, no tu configuración.",
       "KUCOIN_FUTURES": "Los últimos 3 meses de posiciones cerradas, en ventanas de 7 días. PnL, comisiones y funding vienen directamente de KuCoin. Necesita la passphrase de API además de la clave y el secreto.",
       "TOOBIT": "Posiciones cerradas, hasta donde Toobit las conserve. PnL y comisiones vienen directamente de Toobit; el funding no se desglosa, porque su endpoint de historial no lo informa. Toda clave de API de Toobit caduca 90 días después de crearla, así que cuenta con reemplazarla.",
+      "PIONEX": "Tus bots de trading cerrados de Pionex — grid de futuros, grid de futuros con margen cruzado y grid spot — cada uno importado como una ejecución de grid con el beneficio, las comisiones y el funding de Pionex. Las operaciones manuales en Pionex no se importan. El saldo es toda tu cartera de Pionex valorada en USDT, incluido el dinero dentro de bots activos.",
       "COINBASE_FUTURES": "Posiciones perpetuas cerradas reconstruidas a partir de ejecuciones en la pasarela Deribit de Coinbase. Solo perpetuos con margen en USDC. Los desafíos SCA de dos factores de la UE pueden bloquear lecturas desatendidas en algunas cuentas.",
       "COINBASE_EU_FUTURES": "Posiciones cerradas reconstruidas a partir de ejecuciones en la API v3 REST de Coinbase Advanced Trade (futuros y productos perpetuos de la UE/CFM). Solo productos con margen en USDC/USD. Los desafíos SCA de dos factores de la UE pueden bloquear lecturas desatendidas.",
       "HYPERLIQUID": "Las últimas 10 000 ejecuciones, reconstruidas en posiciones cerradas. Hyperliquid se consulta solo con la dirección de wallet; no hace falta clave ni firma. Solo perpetuos con margen en USDC.",
@@ -434,6 +435,18 @@
           "ip": "Opcional. Añade la dirección de tu servidor a la lista blanca si es fija; déjala vacía si tu IP es dinámica.",
           "secret": "La **Secret Key** se muestra una sola vez, al crearla, y después queda oculta para siempre — cópiala en el momento.",
           "note": "Toda clave de API de Toobit caduca **90 días** después de crearla, sea cual sea su configuración. Cuando la sincronización empiece a fallar con un error de credenciales, crea una clave nueva y pégala con **Reemplazar credenciales**."
+        },
+        "PIONEX": {
+          "steps": [
+            "En pionex.com abre el menú de tu cuenta → **API**.",
+            "Crea una clave de API nueva y ponle nombre.",
+            "Marca solo **Enable reading** y deja **Enable trading** desactivado.",
+            "Copia la **API Key** y la **Secret Key** en los campos de arriba."
+          ],
+          "permissions": "Solo lectura: **Enable reading** activado, **Enable trading** desactivado. tradelog solo lee tus bots cerrados y el saldo de tu cartera.",
+          "ip": "Opcional. Vincula la dirección de tu servidor si es fija; déjala vacía si tu IP es dinámica.",
+          "secret": "La **Secret Key** se muestra una sola vez, al crearla — cópiala en el momento.",
+          "note": "Solo se importan los bots terminados, una ejecución de grid por bot. Un grid de futuros aislado no informa de su beneficio, así que el resultado se calcula como lo devuelto al cerrar más el beneficio retirado, menos la inversión — compara uno con la pantalla de Pionex tras la primera sincronización. Los grids neutrales se registran como largos, y su nota indica que son neutrales."
         },
         "COINBASE_FUTURES": {
           "steps": [
@@ -688,6 +701,39 @@
     "reload": "Recargar app",
     "invalidFile": "Ese archivo no es una copia válida de tradelog."
   },
+  "bots": {
+    "title": "Bots en ejecución",
+    "info": "Bots que siguen en marcha en tus exchanges de bots (Pionex), tal como los informa el exchange al abrir la pestaña Bots o al pulsar Actualizar — sin actualización en directo. Cada cifra es el total del bot desde que arrancó, así que los filtros de Periodo y Origen no se aplican aquí; el de Exchange sí. El beneficio es la cifra de Pionex: solo realizado en los grids de margen cruzado, incluido el resultado flotante en los grids spot. Una cifra que el exchange no informa se muestra como —.",
+    "sinceStart": "Totales desde que arrancó cada bot · el filtro de Periodo no se aplica",
+    "refresh": "Actualizar",
+    "refreshing": "Actualizando…",
+    "loading": "Leyendo tus bots del exchange…",
+    "none": "No hay bots en ejecución.",
+    "failed": "No se pudo leer: {{sources}}. Sus bots no aparecen abajo.",
+    "fetchedAt": "A fecha de {{at}}",
+    "notReported": "El exchange no lo informa para este tipo de bot",
+    "total": "Total (bots en USDT/USDC)",
+    "col": {
+      "bot": "Bot",
+      "running": "En marcha",
+      "investment": "Inversión",
+      "profit": "Beneficio",
+      "roi": "ROI",
+      "gridProfit": "Beneficio del grid",
+      "volume": "Volumen"
+    },
+    "type": {
+      "FUTURES_GRID": "Grid de futuros",
+      "CROSS_FUTURES_GRID": "Grid margen cruzado",
+      "SPOT_GRID": "Grid spot"
+    },
+    "direction": {
+      "LONG": "Largo",
+      "SHORT": "Corto",
+      "NEUTRAL": "Neutral",
+      "BOTH": "Largo + corto"
+    }
+  },
   "analytics": {
     "title": "Panel",
     "maximize": "Maximizar",
@@ -717,6 +763,7 @@
       "pairs": "Pares",
       "fees": "Comisiones",
       "capital": "Capital",
+      "bots": "Bots",
       "ai": "Análisis IA"
     },
     "ai": {

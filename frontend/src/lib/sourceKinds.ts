@@ -16,6 +16,7 @@ export const SOURCE_KINDS: readonly SourceKind[] = [
   "MEXC_FUTURES",
   "KUCOIN_FUTURES",
   "TOOBIT",
+  "PIONEX",
   "COINBASE_FUTURES",
   "COINBASE_EU_FUTURES",
   "HYPERLIQUID",
@@ -57,6 +58,11 @@ const OPTIONAL_PASSPHRASE_KINDS: ReadonlySet<SourceKind> = new Set<SourceKind>([
 
 export const hasOptionalPassphrase = (kind: SourceKind): boolean => OPTIONAL_PASSPHRASE_KINDS.has(kind);
 
+/** Venues whose running bots can be read on demand. Mirrors the backend's `RunningBotConnector` implementations. */
+const RUNNING_BOT_KINDS: ReadonlySet<SourceKind> = new Set<SourceKind>(["PIONEX"]);
+
+export const hasRunningBots = (kind: SourceKind): boolean => RUNNING_BOT_KINDS.has(kind);
+
 /**
  * The platform each key comes from, which is why several say "Futures". NOT the backend's
  * `venueLabel` — that is the shorter venue identity capital and ROI group by ("Binance", "KuCoin").
@@ -76,6 +82,7 @@ export const SOURCE_LABELS: Record<SourceKind, string> = {
   MEXC_FUTURES: "MEXC Futures",
   KUCOIN_FUTURES: "KuCoin Futures",
   TOOBIT: "Toobit",
+  PIONEX: "Pionex",
   COINBASE_FUTURES: "Coinbase Futures",
   COINBASE_EU_FUTURES: "Coinbase EU Futures",
   HYPERLIQUID: "Hyperliquid",

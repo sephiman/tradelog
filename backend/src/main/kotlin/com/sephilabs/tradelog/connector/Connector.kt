@@ -40,6 +40,11 @@ interface BalanceConnector : ApiConnector {
     fun fetchBalance(credentials: ExchangeCredentials): BigDecimal
 }
 
+/** An API source that runs trading bots and can report the ones still running, read on demand. */
+interface RunningBotConnector : ApiConnector {
+    fun fetchRunningBots(credentials: ExchangeCredentials): List<RunningBotRecord>
+}
+
 /** File-import source with no API (Quantfury PDF "Trading History Report"). */
 interface FileImportConnector : Connector {
     fun parse(input: InputStream): List<PositionRecord>

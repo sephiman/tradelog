@@ -19,6 +19,7 @@ export type SourceKind =
   | "MEXC_FUTURES"
   | "KUCOIN_FUTURES"
   | "TOOBIT"
+  | "PIONEX"
   | "COINBASE_FUTURES"
   | "COINBASE_EU_FUTURES"
   | "HYPERLIQUID"
