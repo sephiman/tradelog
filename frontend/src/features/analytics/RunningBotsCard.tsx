@@ -29,7 +29,7 @@ function totalOf(bots: RunningBot[], pick: (b: RunningBot) => string | null): st
 const money = (value: string | null, sign = false) => (value === null ? DASH : fmtUsd(value, { sign }));
 
 /**
- * The bots still running on the profile's bot venues, read from the exchange when the Bots tab
+ * The bots still running on the profile's bot venues, read from the exchange when the Open operations tab
  * first opens and afterwards only on Refresh — never polled. Hidden for profiles with no bot venue.
  */
 export function RunningBotsCard({ profileId, exchange }: { profileId: string | null; exchange: string }) {

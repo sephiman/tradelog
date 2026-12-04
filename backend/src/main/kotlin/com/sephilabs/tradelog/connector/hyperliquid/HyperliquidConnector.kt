@@ -7,8 +7,10 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
+import java.math.MathContext
 import java.time.Instant
 import java.util.*
 
@@ -20,7 +22,7 @@ import java.util.*
 class HyperliquidConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.hyperliquid, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.hyperliquid, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.HYPERLIQUID
 
@@ -69,6 +71,33 @@ class HyperliquidConnector(
             .mapNotNull { it.path("position").dec(FIELD_UNREALIZED_PNL) }
             .fold(BigDecimal.ZERO, BigDecimal::add)
         return accountValue.subtract(unrealized)
+    }
+
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> =
+        mapOpenPositions(clearinghouseState(requireAddress(credentials)))
+
+    /** Test seam: map a `clearinghouseState` body into its open perp positions. */
+    internal fun mapOpenPositions(root: JsonNode): List<OpenPositionRecord> =
+        root.rows(OPEN_POSITION_PATHS).mapNotNull { mapOpenPosition(it.path("position")) }
+
+    private fun mapOpenPosition(p: JsonNode): OpenPositionRecord? {
+        val coin = p.text(FIELD_COIN) ?: return null
+        val szi = p.dec(FIELD_SZI)?.takeIf { it.signum() != 0 } ?: return null
+        val qty = szi.abs()
+        return OpenPositionRecord(
+            symbol = normalizeSymbol(coin),
+            side = if (szi.signum() > 0) PositionSide.LONG else PositionSide.SHORT,
+            qty = qty,
+            entryPrice = p.dec(FIELD_ENTRY_PX),
+            // No mark price in clearinghouseState, but positionValue is |szi| at mark.
+            markPrice = p.dec(FIELD_POSITION_VALUE)?.divide(qty, MathContext.DECIMAL64),
+            unrealizedPnl = p.dec(FIELD_UNREALIZED_PNL),
+            leverage = p.path("leverage").dec(FIELD_LEVERAGE_VALUE),
+            margin = p.dec(FIELD_MARGIN_USED),
+            liquidationPrice = p.dec(FIELD_LIQUIDATION_PX)?.takeIf { it.signum() != 0 },
+            openedAt = null,
+            currency = SETTLE_CURRENCY,
+        )
     }
 
     override fun fetchFills(creds: ExchangeCredentials, start: Instant, end: Instant): List<RawFill> {
@@ -184,6 +213,7 @@ class HyperliquidConnector(
         const val FUNDING_PAGE_LIMIT = 500
         const val SIDE_BUY = "B"
         const val DIR_CLOSE = "Close"
+        const val SETTLE_CURRENCY = "USDC"
 
         val ADDRESS_REGEX = Regex("^0x[0-9a-fA-F]{40}$")
 
@@ -201,5 +231,10 @@ class HyperliquidConnector(
         val FIELD_USDC = listOf("usdc")
         val FIELD_ACCOUNT_VALUE = listOf("accountValue")
         val FIELD_UNREALIZED_PNL = listOf("unrealizedPnl")
+        val FIELD_ENTRY_PX = listOf("entryPx")
+        val FIELD_POSITION_VALUE = listOf("positionValue")
+        val FIELD_LEVERAGE_VALUE = listOf("value")
+        val FIELD_MARGIN_USED = listOf("marginUsed")
+        val FIELD_LIQUIDATION_PX = listOf("liquidationPx")
     }
 }

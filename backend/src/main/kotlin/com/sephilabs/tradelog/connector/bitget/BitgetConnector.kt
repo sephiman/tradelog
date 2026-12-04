@@ -22,6 +22,7 @@ class BitgetConnector(
     override val historyPath = "/api/v3/position/history-position"
     override val productParam = "category"
     override val cursorParam = "cursor"
+    override val openPositionsPath = "/api/v3/position/current-position"
 
     override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
         parseBalance(getJson(credentials, PATH_ASSETS))

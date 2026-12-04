@@ -7,6 +7,7 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.time.Instant
@@ -17,7 +18,7 @@ import java.util.SortedMap
 class BybitConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.bybit, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.bybit, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.BYBIT
 
@@ -142,7 +143,50 @@ class BybitConnector(
         }
     }
 
+    /** Linear positions need `settleCoin` (or a symbol), so each stablecoin settlement is listed in turn. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> =
+        STABLE_COINS.flatMap { settleCoin ->
+            val rows = pageThrough<String>(maxPages = MAX_PAGES) { cursor ->
+                val params = sortedMapOf(
+                    "category" to CATEGORY,
+                    "settleCoin" to settleCoin,
+                    "limit" to POSITION_LIMIT.toString(),
+                )
+                cursor?.let { params["cursor"] = it }
+                val root = getJson(credentials, PATH_POSITIONS, params)
+                Page(root.rows(ROW_PATHS), root.path("result").text(FIELD_CURSOR))
+            }
+            rows.mapNotNull { mapOpenPosition(it, settleCoin) }
+        }
+
+    private fun mapOpenPosition(n: JsonNode, settleCoin: String): OpenPositionRecord? {
+        val symbol = n.text(FIELD_SYMBOL) ?: return null
+        val size = n.dec(FIELD_SIZE)?.abs()?.takeIf { it.signum() > 0 } ?: return null
+        // `side` is "" on an empty position; `size` is always positive, so the side carries direction.
+        val side = when (n.text(FIELD_SIDE)?.uppercase()) {
+            "BUY" -> PositionSide.LONG
+            "SELL" -> PositionSide.SHORT
+            else -> return null
+        }
+        return OpenPositionRecord(
+            symbol = normalizeSymbol(symbol),
+            side = side,
+            qty = size,
+            entryPrice = n.dec(FIELD_AVG_PRICE),
+            markPrice = n.dec(FIELD_MARK_PRICE),
+            unrealizedPnl = n.dec(FIELD_UNREALISED_PNL),
+            leverage = n.dec(FIELD_LEVERAGE),
+            margin = n.dec(FIELD_POSITION_IM),
+            liquidationPrice = n.dec(FIELD_LIQ_PRICE)?.takeIf { it.signum() > 0 },
+            // `openTime` defaults to 0 when Bybit has none; `createdTime` dates the symbol, not this position.
+            openedAt = n.long(FIELD_OPEN_TIME)?.takeIf { it > 0 }?.let { epochToInstant(it) },
+            currency = settleCoin,
+        )
+    }
+
     private companion object {
+        const val PATH_POSITIONS = "/v5/position/list"
+        const val POSITION_LIMIT = 200
         const val PATH_WALLET = "/v5/account/wallet-balance"
         const val ACCOUNT_TYPE = "UNIFIED"
         const val PATH_EXECUTIONS = "/v5/execution/list"
@@ -166,6 +210,15 @@ class BybitConnector(
         val FIELD_FEE = listOf("execFee")
         val FIELD_TIME = listOf("execTime")
         val FIELD_EXEC_TYPE = listOf("execType")
+
+        val FIELD_SIZE = listOf("size")
+        val FIELD_AVG_PRICE = listOf("avgPrice")
+        val FIELD_MARK_PRICE = listOf("markPrice")
+        val FIELD_UNREALISED_PNL = listOf("unrealisedPnl")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_POSITION_IM = listOf("positionIM", "positionIMByMp")
+        val FIELD_LIQ_PRICE = listOf("liqPrice")
+        val FIELD_OPEN_TIME = listOf("openTime")
 
         val STABLE_COINS = listOf("USDT", "USDC")
         val WALLET_PATHS = listOf("result.list")

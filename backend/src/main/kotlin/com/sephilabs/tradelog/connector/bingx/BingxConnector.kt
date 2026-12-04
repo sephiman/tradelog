@@ -7,6 +7,7 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.math.MathContext
@@ -19,7 +20,7 @@ import java.util.SortedMap
 class BingxConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.bingx, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.bingx, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.BINGX
 
@@ -125,6 +126,34 @@ class BingxConnector(
         return exposure
     }
 
+    /** USDT-M and USDC-M alike: without `currency` the endpoint lists every settlement coin. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> =
+        getJson(credentials, PATH_POSITIONS).rows(POSITION_ROW_PATHS).mapNotNull(::toOpenPosition)
+
+    private fun toOpenPosition(row: JsonNode): OpenPositionRecord? {
+        val symbolRaw = row.text(FIELD_SYMBOL) ?: return null
+        val amount = row.dec(FIELD_POSITION_AMT)?.takeIf { it.signum() != 0 } ?: return null
+        val side = when (row.text(FIELD_POSITION_SIDE)?.uppercase()) {
+            "LONG" -> PositionSide.LONG
+            "SHORT" -> PositionSide.SHORT
+            else -> if (amount.signum() < 0) PositionSide.SHORT else PositionSide.LONG
+        }
+        val symbol = normalizeSymbol(symbolRaw)
+        return OpenPositionRecord(
+            symbol = symbol,
+            side = side,
+            qty = amount.abs(), // base coins
+            entryPrice = row.dec(FIELD_AVG_PRICE),
+            markPrice = row.dec(FIELD_MARK_PRICE),
+            unrealizedPnl = row.dec(FIELD_UNREALIZED),
+            leverage = row.dec(FIELD_LEVERAGE),
+            margin = row.dec(FIELD_INITIAL_MARGIN),
+            liquidationPrice = row.dec(FIELD_LIQ_PRICE)?.takeIf { it.signum() > 0 }, // 0 when none applies
+            openedAt = row.instant(FIELD_OPENED_AT),
+            currency = row.text(FIELD_CURRENCY)?.uppercase() ?: symbol.quote,
+        )
+    }
+
     /** The perpetual swap account only: grid bots sit in a Strategy account this API cannot see. */
     override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
         parseBalance(getJson(credentials, PATH_BALANCE))
@@ -195,6 +224,14 @@ class BingxConnector(
         val ROW_PATHS = listOf("data", "data.fill_orders", "data.fillOrders", "data.orders")
         val POSITION_ROW_PATHS = listOf("data", "data.positions", "data.list")
         val FIELD_POSITION_AMT = listOf("positionAmt", "positionAmount")
+        val FIELD_AVG_PRICE = listOf("avgPrice")
+        val FIELD_MARK_PRICE = listOf("markPrice")
+        val FIELD_UNREALIZED = listOf("unrealizedProfit")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_INITIAL_MARGIN = listOf("initialMargin")
+        val FIELD_LIQ_PRICE = listOf("liquidationPrice")
+        val FIELD_CURRENCY = listOf("currency")
+        val FIELD_OPENED_AT = listOf("openTime", "createTime") // not in the documented reply; ccxt reads them if present
         val FIELD_SYMBOL = listOf("symbol")
         val FIELD_AMOUNT = listOf("amount") // fill notional in quote (USDT)
         val FIELD_SIDE = listOf("side")

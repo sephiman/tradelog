@@ -74,14 +74,18 @@ anyone running a modified version as a network service must publish the source.
   automatic **on login** (async, rate-limited per exchange), a **nightly scheduled sweep** of every
   active API source (default 04:00, `SYNC_SCHEDULE_CRON`), **manual** (per source or all), and the
   **Quantfury PDF upload**.
-- **Running bots** (dashboard, **Bots** tab — shown only for profiles with a **Pionex** source): lists
-  the bots still running — pair, type, direction, leverage, how long each has run, investment, profit,
-  ROI, grid profit and volume, with a total for USDT/USDC bots. Every figure is the bot's **total since
-  it started**, so the Period and Origin filters do not apply to it (Exchange does). It is read from
-  Pionex when the tab first opens and afterwards only when you press **Refresh**: nothing is polled or
-  stored. Figures are Pionex's own — realized profit for cross-margin futures grids, profit
-  including the floating result for spot grids — and an isolated futures grid, whose API reports no
-  profit or volume, shows "—" rather than a made-up zero. A source whose read fails is named on the card.
+- **Open operations** (dashboard tab, shown when a profile has a source that can report live state):
+  two cards read straight from the exchanges, when the tab first opens and afterwards only when you
+  press **Refresh** — nothing is polled or stored, and the Period and Origin filters do not apply
+  (Exchange does). A source whose read fails is named on its card; the others still show.
+  - **Running bots** (**Pionex**): pair, type, direction, leverage, how long each has run, investment,
+    profit, ROI, grid profit and volume — every figure the bot's **total since it started** — with a
+    total for USDT/USDC bots. Figures are Pionex's own: realized profit for cross-margin futures grids,
+    profit including the floating result for spot grids; a figure Pionex does not report shows "—".
+  - **Open positions** (every futures API source except Pionex, whose bots are shown above, and the
+    closed BitMart): symbol, side, leverage, how long it has been open, size in base units, entry and
+    mark price, margin, the exchange's own **unrealized PnL**, return on margin (ROE) and liquidation
+    price, with totals for USDT/USDC/USD positions. A field an exchange does not report shows "—".
 - **Manual entry**: **Add by hand** on the Positions page records what no API serves — a venue that is
   gone, or a **futures grid bot** (BingX runs those in a separate Strategy account its API does not
   expose). Two forms behind one button:

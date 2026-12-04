@@ -22,7 +22,7 @@ import java.util.SortedMap
 class MexcConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.mexc, mapper, props), BalanceConnector {
+) : ClosedPositionConnector(props.connectors.mexc, mapper, props), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.MEXC_FUTURES
 
@@ -98,6 +98,39 @@ class MexcConnector(
         }
     }
 
+    /** One unpaged read of every open position; MEXC reports no mark price here. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val root = getJson(credentials, PATH_OPEN)
+        if (root.rows(ROW_OPEN).isEmpty()) return emptyList()
+        return mapOpenRows(root, contractSizes.get())
+    }
+
+    /** Test seam: map a raw open-positions body with explicit contract sizes. */
+    internal fun mapOpenRows(node: JsonNode, sizes: ContractSizes): List<OpenPositionRecord> =
+        node.rows(ROW_OPEN).mapNotNull { mapOpenPosition(it, sizes) }
+
+    private fun mapOpenPosition(row: JsonNode, sizes: ContractSizes): OpenPositionRecord? {
+        val symbolRaw = row.text(FIELD_SYMBOL) ?: return null
+        if (row.int(FIELD_STATE) == STATE_CLOSED) return null
+        val symbol = normalizeSymbol(symbolRaw)
+        // Coin-margined contracts are sized in USD, not base, so only linear ones scale into base.
+        if (symbol.quote !in STABLECOINS) return null
+        val contracts = row.dec(FIELD_HOLD_VOL)?.takeIf { it.signum() != 0 } ?: return null
+        return OpenPositionRecord(
+            symbol = symbol,
+            side = if (row.int(FIELD_POSITION_TYPE) == POSITION_SHORT) PositionSide.SHORT else PositionSide.LONG,
+            qty = contracts.abs().multiply(sizes.of(symbolRaw)),
+            entryPrice = row.dec(FIELD_OPEN_PX)?.takeIf { it.signum() > 0 },
+            markPrice = null,
+            unrealizedPnl = row.dec(FIELD_UNREALIZED_PNL),
+            leverage = row.dec(FIELD_LEVERAGE)?.takeIf { it.signum() > 0 },
+            margin = row.dec(FIELD_IM),
+            liquidationPrice = row.dec(FIELD_LIQUIDATE_PX)?.takeIf { it.signum() > 0 },
+            openedAt = row.instant(FIELD_OPEN_TIME),
+            currency = symbol.quote,
+        )
+    }
+
     /** Test seam: map a raw history-positions body with explicit contract sizes. */
     internal fun mapRows(node: JsonNode, sizes: ContractSizes): List<PositionRecord> =
         node.rows(ROW_PATHS).mapNotNull { (mapPosition(it, sizes) as? Mapped.Ok)?.value }
@@ -143,6 +176,7 @@ class MexcConnector(
         const val PATH_HISTORY = "/api/v1/private/position/list/history_positions"
         const val PATH_DETAIL = "/api/v1/contract/detail"
         const val PATH_ASSETS = "/api/v1/private/account/assets"
+        const val PATH_OPEN = "/api/v1/private/position/open_positions"
         const val PAGE_SIZE = 100 // documented maximum
         const val MAX_PAGES = 100
         const val STATE_CLOSED = 3
@@ -172,5 +206,10 @@ class MexcConnector(
         val FIELD_CURRENCY = listOf("currency")
         val FIELD_EQUITY = listOf("equity")
         val FIELD_UNREALIZED = listOf("unrealized")
+        val ROW_OPEN = listOf("data")
+        val FIELD_UNREALIZED_PNL = listOf("unRealizedPnl")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_IM = listOf("im")
+        val FIELD_LIQUIDATE_PX = listOf("liquidatePrice")
     }
 }

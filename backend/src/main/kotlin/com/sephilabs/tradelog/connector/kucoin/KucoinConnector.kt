@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
+import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.SortedMap
@@ -24,7 +25,7 @@ import java.util.SortedMap
 class KucoinConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.kucoin, mapper, props), BalanceConnector {
+) : ClosedPositionConnector(props.connectors.kucoin, mapper, props), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.KUCOIN_FUTURES
 
@@ -38,6 +39,16 @@ class KucoinConnector(
     override val rateLimitCodes = setOf("429000", "1015", "429")
     override val authCodes = setOf("400001", "400002", "400003", "400004", "400005", "400006", "400007", "411100")
     override val permissionCodes = setOf("400008", "403000")
+
+    /** `multiplier` is the base amount per contract, from KuCoin's public active-contracts listing. */
+    private val contractSizes = Memo(Duration.ofHours(6)) {
+        ContractSizes.from(
+            publicJson(PATH_CONTRACTS),
+            rowPaths = listOf("data"),
+            symbolKeys = FIELD_SYMBOL,
+            sizeKeys = FIELD_MULTIPLIER,
+        ).also { log.debug("KuCoin contracts: {} sized", it.size) }
+    }
 
     override fun authorize(
         creds: ExchangeCredentials,
@@ -117,6 +128,47 @@ class KucoinConnector(
         return equity - (data.dec(FIELD_UNREALISED) ?: BigDecimal.ZERO)
     }
 
+    /** One unpaged read: with no `currency` filter KuCoin lists every open position. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val root = getJson(credentials, PATH_POSITIONS)
+        if (root.rows(ROW_OPEN).isEmpty()) return emptyList()
+        return mapOpenRows(root, contractSizes.get())
+    }
+
+    /** Test seam: map a raw positions body with explicit contract sizes. */
+    internal fun mapOpenRows(node: JsonNode, sizes: ContractSizes): List<OpenPositionRecord> =
+        node.rows(ROW_OPEN).mapNotNull { mapOpenPosition(it, sizes) }
+
+    private fun mapOpenPosition(row: JsonNode, sizes: ContractSizes): OpenPositionRecord? {
+        val symbolRaw = row.text(FIELD_SYMBOL) ?: return null
+        if (row.text(FIELD_IS_OPEN)?.toBooleanStrictOrNull() == false) return null
+        // Inverse contracts are sized in USD, not base, so only linear ones scale into base.
+        if (row.text(FIELD_IS_INVERSE)?.toBooleanStrictOrNull() == true) return null
+        val contracts = row.dec(FIELD_CURRENT_QTY)?.takeIf { it.signum() != 0 } ?: return null
+        val symbol = normalizeSymbol(symbolRaw)
+        return OpenPositionRecord(
+            symbol = symbol,
+            side = openSide(row, contracts),
+            qty = contracts.abs().multiply(sizes.of(symbolRaw)),
+            entryPrice = row.dec(FIELD_AVG_ENTRY_PX)?.takeIf { it.signum() > 0 },
+            markPrice = row.dec(FIELD_MARK_PX)?.takeIf { it.signum() > 0 },
+            unrealizedPnl = row.dec(FIELD_UNREALISED_PNL),
+            leverage = row.dec(FIELD_LEVERAGE)?.takeIf { it.signum() > 0 },
+            margin = row.dec(FIELD_POS_MARGIN),
+            liquidationPrice = row.dec(FIELD_LIQ_PX)?.takeIf { it.signum() > 0 },
+            openedAt = row.instant(FIELD_OPENING_TIME),
+            currency = row.text(FIELD_SETTLE)?.uppercase() ?: symbol.quote,
+        )
+    }
+
+    /** Hedge mode names the leg in `positionSide`; one-way mode (`BOTH`) signs `currentQty` instead. */
+    private fun openSide(row: JsonNode, contracts: BigDecimal): PositionSide =
+        when (row.text(FIELD_POSITION_SIDE)?.uppercase()) {
+            "LONG" -> PositionSide.LONG
+            "SHORT" -> PositionSide.SHORT
+            else -> if (contracts.signum() < 0) PositionSide.SHORT else PositionSide.LONG
+        }
+
     /** Test seam: map a raw history-positions body. */
     internal fun mapRows(node: JsonNode): List<PositionRecord> =
         node.rows(ROW_PATHS).mapNotNull { (mapPosition(it) as? Mapped.Ok)?.value }
@@ -173,6 +225,8 @@ class KucoinConnector(
     private companion object {
         const val PATH_HISTORY = "/api/v1/history-positions"
         const val PATH_OVERVIEW = "/api/v1/account-overview"
+        const val PATH_POSITIONS = "/api/v1/positions"
+        const val PATH_CONTRACTS = "/api/v1/contracts/active"
         const val SUCCESS_CODE = "200000"
         const val LIMIT = 200
         const val MAX_PAGES = 50
@@ -204,5 +258,19 @@ class KucoinConnector(
         val STABLECOINS = listOf("USDT", "USDC")
         val FIELD_EQUITY = listOf("accountEquity")
         val FIELD_UNREALISED = listOf("unrealisedPNL") // formula from KuCoin's legacy docs (verify)
+        val ROW_OPEN = listOf("data")
+        val FIELD_MULTIPLIER = listOf("multiplier")
+        val FIELD_IS_OPEN = listOf("isOpen")
+        val FIELD_IS_INVERSE = listOf("isInverse")
+        val FIELD_CURRENT_QTY = listOf("currentQty")
+        val FIELD_POSITION_SIDE = listOf("positionSide")
+        val FIELD_AVG_ENTRY_PX = listOf("avgEntryPrice")
+        val FIELD_MARK_PX = listOf("markPrice")
+        val FIELD_UNREALISED_PNL = listOf("unrealisedPnl")
+        // `leverage` is the set leverage on current payloads; `realLeverage` the effective one on older ones.
+        val FIELD_LEVERAGE = listOf("leverage", "realLeverage")
+        val FIELD_POS_MARGIN = listOf("posMargin")
+        val FIELD_LIQ_PX = listOf("liquidationPrice")
+        val FIELD_OPENING_TIME = listOf("openingTimestamp")
     }
 }

@@ -7,6 +7,7 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.time.Instant
@@ -20,7 +21,7 @@ import java.util.*
 class CoinbaseEuFuturesConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.coinbaseEu, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.coinbaseEu, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.COINBASE_EU_FUTURES
 
@@ -77,7 +78,7 @@ class CoinbaseEuFuturesConnector(
         // Try CFM positions first, then INTX. Both only return open positions; missing is fine.
         val exposure = mutableMapOf<String, BigDecimal>()
         try {
-            val cfm = getJson(creds, "/api/v3/brokerage/cfm/positions").rows("positions")
+            val cfm = getJson(creds, PATH_CFM_POSITIONS).rows("positions")
             for (row in cfm) {
                 val symbol = row.text(FIELD_PRODUCT_ID) ?: continue
                 val size = row.dec(FIELD_AMOUNT) ?: row.dec(FIELD_SIZE) ?: continue
@@ -87,6 +88,49 @@ class CoinbaseEuFuturesConnector(
             log.debug("{} CFM positions unavailable: {}", venue, e.message)
         }
         return exposure.ifEmpty { null }
+    }
+
+    /** CFM futures positions; INTX perpetuals left the Advanced Trade API on 2026-10-01. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val rows = getJson(credentials, PATH_CFM_POSITIONS).rows("positions")
+        val contractSizes = mutableMapOf<String, BigDecimal?>()
+        return rows.mapNotNull { row ->
+            val productId = row.text(FIELD_PRODUCT_ID) ?: return@mapNotNull null
+            mapOpenPosition(row) { contractSizes.getOrPut(productId) { contractSize(credentials, productId) } }
+        }
+    }
+
+    private fun contractSize(creds: ExchangeCredentials, productId: String): BigDecimal? =
+        getJson(creds, "$PATH_PRODUCTS/$productId").path("future_product_details").dec(FIELD_CONTRACT_SIZE)
+            ?.takeIf { it.signum() > 0 }
+
+    // The contract size is looked up lazily, so empty rows cost no product request.
+    private fun mapOpenPosition(row: JsonNode, contractSize: () -> BigDecimal?): OpenPositionRecord? {
+        val productId = row.text(FIELD_PRODUCT_ID) ?: return null
+        val contracts = row.dec(FIELD_CONTRACTS)?.abs()?.takeIf { it.signum() > 0 } ?: return null
+        val side = when (row.text(FIELD_SIDE)?.uppercase()) {
+            "LONG" -> PositionSide.LONG
+            "SHORT" -> PositionSide.SHORT
+            else -> return null
+        }
+        val perContract = contractSize() ?: run {
+            log.warn("{}: no contract size for {}, open position skipped", venue, productId)
+            return null
+        }
+        val symbol = normalizeSymbol(productId)
+        return OpenPositionRecord(
+            symbol = symbol,
+            side = side,
+            qty = contracts.multiply(perContract),
+            entryPrice = row.dec(FIELD_AVG_ENTRY_PRICE),
+            markPrice = row.dec(FIELD_CURRENT_PRICE),
+            unrealizedPnl = row.dec(FIELD_UNREALIZED_PNL),
+            leverage = null,
+            margin = null,
+            liquidationPrice = null,
+            openedAt = null,
+            currency = CFM_SETTLE_CURRENCY,
+        )
     }
 
     /** The CFM futures cash balance; `unrealized_pnl` is reported apart from it. USD counts 1:1 with USDT. */
@@ -147,6 +191,9 @@ class CoinbaseEuFuturesConnector(
     private companion object {
         const val PATH_FILLS = "/api/v3/brokerage/orders/historical/fills"
         const val PATH_BALANCE_SUMMARY = "/api/v3/brokerage/cfm/balance_summary"
+        const val PATH_CFM_POSITIONS = "/api/v3/brokerage/cfm/positions"
+        const val PATH_PRODUCTS = "/api/v3/brokerage/products"
+        const val CFM_SETTLE_CURRENCY = "USD"
         const val PAGE_LIMIT = 100
         const val MAX_PAGES = 200
 
@@ -161,5 +208,10 @@ class CoinbaseEuFuturesConnector(
         val FIELD_COMMISSION = listOf("commission")
         val FIELD_TRADE_TIME = listOf("trade_time")
         val FIELD_VALUE = listOf("value")
+        val FIELD_CONTRACTS = listOf("number_of_contracts")
+        val FIELD_AVG_ENTRY_PRICE = listOf("avg_entry_price")
+        val FIELD_CURRENT_PRICE = listOf("current_price")
+        val FIELD_UNREALIZED_PNL = listOf("unrealized_pnl")
+        val FIELD_CONTRACT_SIZE = listOf("contract_size")
     }
 }

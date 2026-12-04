@@ -25,7 +25,7 @@ import java.util.SortedMap
 class GrvtConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.grvt, mapper, props), BalanceConnector {
+) : ClosedPositionConnector(props.connectors.grvt, mapper, props), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.GRVT
 
@@ -103,6 +103,35 @@ class GrvtConnector(
             it.dec(FIELD_BALANCE)
                 ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue ${it.text(FIELD_CURRENCY)} spot balance is unreadable")
         }.fold(BigDecimal.ZERO, BigDecimal::add)
+    }
+
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val session = sessionFor(credentials)
+        return mapOpenPositions(postJson(credentials, PATH_POSITIONS, mapOf("sub_account_id" to session.accountId)))
+    }
+
+    /** Test seam: map a `positions` result body; `size` is signed and already in base units. */
+    internal fun mapOpenPositions(root: JsonNode): List<OpenPositionRecord> =
+        root.rows("result").mapNotNull { mapOpenPosition(it) }
+
+    private fun mapOpenPosition(row: JsonNode): OpenPositionRecord? {
+        val instrument = row.text(FIELD_INSTRUMENT) ?: return null
+        val size = row.dec(FIELD_SIZE)?.takeIf { it.signum() != 0 } ?: return null
+        val symbol = normalizeSymbol(instrument)
+        return OpenPositionRecord(
+            symbol = symbol,
+            side = if (size.signum() > 0) PositionSide.LONG else PositionSide.SHORT,
+            qty = size.abs(),
+            entryPrice = row.dec(FIELD_ENTRY_PRICE),
+            markPrice = row.dec(FIELD_MARK_PRICE),
+            unrealizedPnl = row.dec(FIELD_UNREALIZED_PNL),
+            leverage = row.dec(FIELD_LEVERAGE)?.takeIf { it.signum() > 0 },
+            // Only isolated positions carry their own margin; cross positions share the account's.
+            margin = row.dec(FIELD_ISOLATED_MARGIN)?.takeIf { it.signum() > 0 },
+            liquidationPrice = row.dec(FIELD_LIQUIDATION_PRICE)?.takeIf { it.signum() > 0 },
+            openedAt = null,
+            currency = symbol.quote,
+        )
     }
 
     /** Test seam: map a `position_history` result body into canonical positions. */
@@ -219,6 +248,7 @@ class GrvtConnector(
         const val AUTH_BASE_URL = "https://edge.grvt.io"
         const val PATH_POSITION_HISTORY = "/full/v1/position_history"
         const val PATH_ACCOUNT_SUMMARY = "/full/v1/account_summary"
+        const val PATH_POSITIONS = "/full/v1/positions"
         const val PAGE_LIMIT = 500
         const val MAX_PAGES = 200
         const val SESSION_TTL_MINUTES = 30L
@@ -243,6 +273,11 @@ class GrvtConnector(
         val FIELD_CUMULATIVE_FEE = listOf("cumulative_fee", "cf")
         val FIELD_CUMULATIVE_FUNDING = listOf("cumulative_realized_funding_payment", "cr")
         val FIELD_LEVERAGE = listOf("leverage", "l")
+        val FIELD_SIZE = listOf("size")
+        val FIELD_MARK_PRICE = listOf("mark_price")
+        val FIELD_UNREALIZED_PNL = listOf("unrealized_pnl")
+        val FIELD_ISOLATED_MARGIN = listOf("isolated_balance", "isolated_im")
+        val FIELD_LIQUIDATION_PRICE = listOf("est_liquidation_price")
         const val FIELD_SPOT_BALANCES = "spot_balances"
         val FIELD_CURRENCY = listOf("currency")
         val FIELD_BALANCE = listOf("balance")

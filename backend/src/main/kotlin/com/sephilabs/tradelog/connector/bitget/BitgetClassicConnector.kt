@@ -22,6 +22,10 @@ class BitgetClassicConnector(
     override val historyPath = "/api/v2/mix/position/history-position"
     override val productParam = "productType"
     override val cursorParam = "idLessThan"
+    override val openPositionsPath = "/api/v2/mix/position/all-position"
+
+    override fun openPositionParams(product: String, settleCoin: String): Map<String, String> =
+        mapOf(productParam to product, "marginCoin" to settleCoin)
 
     override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
         parseBalance(getJson(credentials, PATH_ACCOUNTS, mapOf(productParam to PRODUCT)))

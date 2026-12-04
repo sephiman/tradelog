@@ -7,6 +7,7 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.time.Instant
@@ -20,7 +21,7 @@ import java.util.SortedMap
 class BinanceConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.binance, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.binance, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.BINANCE_FUTURES
 
@@ -174,7 +175,49 @@ class BinanceConnector(
         }
     }
 
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val rows = getJson(credentials, PATH_POSITION_RISK).rows(ROW_ROOT).filter { it.dec(FIELD_POSITION_AMT)?.signum() != 0 }
+        if (rows.isEmpty()) return emptyList()
+        val leverages = leverages(credentials)
+        return rows.mapNotNull { mapOpenPosition(it, leverages) }
+    }
+
+    /** positionRisk v3 dropped `leverage`; it lives in symbolConfig, whose failure only leaves leverage unknown. */
+    private fun leverages(credentials: ExchangeCredentials): Map<String, BigDecimal> =
+        runCatching {
+            getJson(credentials, PATH_SYMBOL_CONFIG).rows(ROW_ROOT)
+                .mapNotNull { row -> row.text(FIELD_SYMBOL)?.let { symbol -> row.dec(FIELD_LEVERAGE)?.let { symbol to it } } }
+                .toMap()
+        }.onFailure { log.warn("Binance symbolConfig read failed; leverage left unknown: {}", it.message) }
+            .getOrDefault(emptyMap())
+
+    private fun mapOpenPosition(row: JsonNode, leverages: Map<String, BigDecimal>): OpenPositionRecord? {
+        val symbol = row.text(FIELD_SYMBOL) ?: return null
+        val amount = row.dec(FIELD_POSITION_AMT)?.takeIf { it.signum() != 0 } ?: return null
+        val side = when (row.text(FIELD_POSITION_SIDE)?.uppercase()) {
+            "LONG" -> PositionSide.LONG
+            "SHORT" -> PositionSide.SHORT
+            else -> if (amount.signum() > 0) PositionSide.LONG else PositionSide.SHORT
+        }
+        val parsed = normalizeSymbol(symbol)
+        return OpenPositionRecord(
+            symbol = parsed,
+            side = side,
+            qty = amount.abs(),
+            entryPrice = row.dec(FIELD_ENTRY_PRICE)?.takeIf { it.signum() > 0 },
+            markPrice = row.dec(FIELD_MARK_PRICE)?.takeIf { it.signum() > 0 },
+            unrealizedPnl = row.dec(FIELD_UNREALIZED_PNL),
+            leverage = leverages[symbol],
+            margin = row.dec(FIELD_POSITION_MARGIN),
+            liquidationPrice = row.dec(FIELD_LIQUIDATION_PRICE)?.takeIf { it.signum() > 0 },
+            openedAt = null, // only `updateTime` is reported, which moves on every change
+            currency = row.text(FIELD_MARGIN_ASSET) ?: parsed.quote,
+        )
+    }
+
     private companion object {
+        const val PATH_POSITION_RISK = "/fapi/v3/positionRisk"
+        const val PATH_SYMBOL_CONFIG = "/fapi/v1/symbolConfig"
         const val PATH_BALANCE = "/fapi/v3/balance"
         const val PATH_TRADES = "/fapi/v1/userTrades"
         const val PATH_INCOME = "/fapi/v1/income"
@@ -210,6 +253,14 @@ class BinanceConnector(
         val FIELD_INCOME = listOf("income")
         val FIELD_ASSET = listOf("asset")
         val FIELD_BALANCE = listOf("balance")
+        val FIELD_POSITION_AMT = listOf("positionAmt")
+        val FIELD_ENTRY_PRICE = listOf("entryPrice")
+        val FIELD_MARK_PRICE = listOf("markPrice")
+        val FIELD_UNREALIZED_PNL = listOf("unRealizedProfit")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_POSITION_MARGIN = listOf("positionInitialMargin", "initialMargin")
+        val FIELD_LIQUIDATION_PRICE = listOf("liquidationPrice")
+        val FIELD_MARGIN_ASSET = listOf("marginAsset")
 
         val STABLE_ASSETS = setOf("USDT", "USDC")
     }

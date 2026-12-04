@@ -20,7 +20,7 @@ abstract class BitgetPositionConnector(
     endpoint: AppProperties.ExchangeEndpoint,
     mapper: ObjectMapper,
     props: AppProperties,
-) : ClosedPositionConnector(endpoint, mapper, props), BalanceConnector {
+) : ClosedPositionConnector(endpoint, mapper, props), BalanceConnector, OpenPositionConnector {
 
     /** The history endpoint of this API generation. */
     protected abstract val historyPath: String
@@ -31,7 +31,19 @@ abstract class BitgetPositionConnector(
     /** What this generation calls the pagination cursor: `cursor` on v3, `idLessThan` on v2. */
     protected abstract val cursorParam: String
 
-    override fun normalizeSymbol(raw: String): Symbol = Symbols.split(raw)
+    /** The open-positions endpoint of this API generation. */
+    protected abstract val openPositionsPath: String
+
+    /** Query listing one product type's open positions; v2 also wants the margin coin. */
+    protected open fun openPositionParams(product: String, settleCoin: String): Map<String, String> =
+        mapOf(productParam to product)
+
+    // USDC-margined perpetuals are named BASE + "PERP" (BTCPERP) rather than BASE + quote.
+    override fun normalizeSymbol(raw: String): Symbol {
+        val s = raw.trim().uppercase()
+        if (s.length > PERP_SUFFIX.length && s.endsWith(PERP_SUFFIX)) return Symbol(s.removeSuffix(PERP_SUFFIX), "USDC")
+        return Symbols.split(raw)
+    }
 
     // 20 requests/second per UID — far above what a three-window walk needs.
     override val pacingMs = 200L
@@ -103,6 +115,36 @@ abstract class BitgetPositionConnector(
             Page(rows, next?.takeIf { rows.size >= LIMIT })
         }
 
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> =
+        OPEN_PRODUCTS.flatMap { (product, settleCoin) ->
+            getJson(credentials, openPositionsPath, openPositionParams(product, settleCoin))
+                .rows(ROW_PATHS)
+                .mapNotNull { toOpenPosition(it, settleCoin) }
+        }
+
+    private fun toOpenPosition(row: JsonNode, settleCoin: String): OpenPositionRecord? {
+        val symbolRaw = row.text(FIELD_SYMBOL) ?: return null
+        val size = row.dec(FIELD_TOTAL)?.takeIf { it.signum() != 0 } ?: return null
+        val side = when (row.text(FIELD_SIDE)?.lowercase()) {
+            "long" -> PositionSide.LONG
+            "short" -> PositionSide.SHORT
+            else -> if (size.signum() < 0) PositionSide.SHORT else PositionSide.LONG
+        }
+        return OpenPositionRecord(
+            symbol = normalizeSymbol(symbolRaw),
+            side = side,
+            qty = size.abs(), // already in base coins on both generations
+            entryPrice = row.dec(FIELD_ENTRY_PX),
+            markPrice = row.dec(FIELD_MARK_PX),
+            unrealizedPnl = row.dec(FIELD_OPEN_UPNL),
+            leverage = row.dec(FIELD_LEVERAGE),
+            margin = row.dec(FIELD_MARGIN),
+            liquidationPrice = row.dec(FIELD_LIQ_PX)?.takeIf { it.signum() > 0 }, // "0" when none applies
+            openedAt = row.instant(FIELD_OPENED_AT),
+            currency = row.text(FIELD_SETTLE_COIN)?.uppercase() ?: settleCoin,
+        )
+    }
+
     /** Sum of the USDT and USDC [amount]s in [rows]; a null [rows] means the venue sent no asset list at all. */
     protected fun sumStablecoins(rows: List<JsonNode>?, coinKeys: List<String>, amount: (JsonNode) -> BigDecimal?): BigDecimal {
         if (rows == null) throw balanceUnavailable("no asset list in the reply")
@@ -161,6 +203,9 @@ abstract class BitgetPositionConnector(
 
         val STABLECOINS = setOf("USDT", "USDC")
 
+        const val PERP_SUFFIX = "PERP"
+        val OPEN_PRODUCTS = listOf("USDT-FUTURES" to "USDT", "USDC-FUTURES" to "USDC")
+
         val ROW_PATHS = listOf("data.list", "data")
         val FIELD_SYMBOL = listOf("symbol")
         val FIELD_POSITION_ID = listOf("positionId")
@@ -176,5 +221,16 @@ abstract class BitgetPositionConnector(
         val FIELD_CLOSE_FEE = listOf("closeFeeTotal", "closeFee")
         val FIELD_FUNDING = listOf("totalFunding")
         val FIELD_CURSOR = listOf("cursor", "endId")
+
+        // Open positions: v2 all-position spelling first, v3 current-position second.
+        val FIELD_TOTAL = listOf("total")
+        val FIELD_ENTRY_PX = listOf("openPriceAvg", "avgPrice")
+        val FIELD_MARK_PX = listOf("markPrice")
+        val FIELD_OPEN_UPNL = listOf("unrealizedPL", "unrealisedPnl")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_MARGIN = listOf("marginSize", "positionBalance")
+        val FIELD_LIQ_PX = listOf("liquidationPrice")
+        val FIELD_SETTLE_COIN = listOf("marginCoin")
+        val FIELD_OPENED_AT = listOf("cTime", "createdTime")
     }
 }

@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package com.sephilabs.tradelog.bots
 
-import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.connector.ConnectorRegistry
 import com.sephilabs.tradelog.connector.RunningBotRecord
 import com.sephilabs.tradelog.datasource.DataSource
-import com.sephilabs.tradelog.datasource.DataSourceRepository
-import com.sephilabs.tradelog.datasource.DataSourceService
-import com.sephilabs.tradelog.datasource.isSyncable
-import com.sephilabs.tradelog.sync.ExchangeRateLimiter
-import org.slf4j.LoggerFactory
+import com.sephilabs.tradelog.sync.LiveSourceReader
 import org.springframework.stereotype.Service
 import java.time.Instant
 import java.util.UUID
@@ -17,38 +12,22 @@ import java.util.UUID
 /** Reads the bots still running on a profile's bot venues, on request only: nothing is stored or polled. */
 @Service
 class RunningBotService(
-    private val dataSources: DataSourceRepository,
-    private val dataSourceService: DataSourceService,
     private val registry: ConnectorRegistry,
-    private val rateLimiter: ExchangeRateLimiter,
+    private val reader: LiveSourceReader,
 ) {
-    private val log = LoggerFactory.getLogger(javaClass)
-
     fun running(profileId: UUID): RunningBotsDto {
-        val sources = dataSources.findAllByProfileIdOrderByCreatedAtAsc(profileId)
-            .filter { it.isSyncable && !it.kind.isRetired() && registry.runningBots(it.kind) != null }
-        val bots = mutableListOf<RunningBotDto>()
-        val failed = mutableListOf<String>()
-        for (source in sources) {
-            runCatching { read(source) }
-                .onSuccess { records -> bots += records.map { it.toDto(source) } }
-                .onFailure {
-                    log.warn("Running-bot read failed: profile={} source={} detail={}", profileId, source.id, it.message)
-                    failed += source.label
-                }
-        }
+        val read = reader.read(
+            profileId,
+            what = "running-bot",
+            eligible = { registry.runningBots(it.kind) != null },
+            fetch = { source, creds -> registry.runningBots(source.kind)?.fetchRunningBots(creds).orEmpty() },
+        )
         return RunningBotsDto(
             fetchedAt = Instant.now(),
-            sources = sources.size,
-            bots = bots.sortedBy { it.startedAt },
-            failedSources = failed,
+            sources = read.sources.size,
+            bots = read.rows.map { (source, bot) -> bot.toDto(source) }.sortedBy { it.startedAt },
+            failedSources = read.failed.map { it.label },
         )
-    }
-
-    private fun read(source: DataSource): List<RunningBotRecord> {
-        if (!rateLimiter.tryAcquire(source.kind)) throw AppException.tooManyRequests("SYNC_RATE_LIMITED")
-        val connector = registry.runningBots(source.kind) ?: return emptyList()
-        return connector.fetchRunningBots(dataSourceService.credentialsOf(source))
     }
 
     private fun RunningBotRecord.toDto(source: DataSource) = RunningBotDto(

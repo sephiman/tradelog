@@ -7,6 +7,7 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.time.Instant
@@ -20,7 +21,7 @@ import java.util.*
 class AsterConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.aster, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.aster, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.ASTER
 
@@ -75,9 +76,13 @@ class AsterConnector(
         failEnvelope(path, code, root.path("msg").asText(""))
     }
 
-    override fun openExposure(creds: ExchangeCredentials): Map<String, BigDecimal>? {
+    private fun fetchPositionRisk(creds: ExchangeCredentials): List<JsonNode> {
         val path = if (isV3(creds)) PATH_POSITION_RISK_V3 else PATH_POSITION_RISK_V2
-        val rows = getJson(creds, path).rows(ROW_ROOT)
+        return getJson(creds, path).rows(ROW_ROOT)
+    }
+
+    override fun openExposure(creds: ExchangeCredentials): Map<String, BigDecimal>? {
+        val rows = fetchPositionRisk(creds)
         val exposure = mutableMapOf<String, BigDecimal>()
         for (row in rows) {
             val symbol = row.text(FIELD_SYMBOL) ?: continue
@@ -85,6 +90,36 @@ class AsterConnector(
             exposure[symbol] = posAmt
         }
         return exposure
+    }
+
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> =
+        fetchPositionRisk(credentials).mapNotNull(::mapOpenPosition)
+
+    private fun mapOpenPosition(row: JsonNode): OpenPositionRecord? {
+        val symbol = row.text(FIELD_SYMBOL) ?: return null
+        // positionRisk lists every symbol, flat ones included, at positionAmt 0.
+        val amount = row.dec(FIELD_POSITION_AMT)?.takeIf { it.signum() != 0 } ?: return null
+        val side = when (row.text(FIELD_POSITION_SIDE)?.uppercase()) {
+            "LONG" -> PositionSide.LONG
+            "SHORT" -> PositionSide.SHORT
+            else -> if (amount.signum() > 0) PositionSide.LONG else PositionSide.SHORT
+        }
+        val parsed = normalizeSymbol(symbol)
+        // Only isolated positions carry their own margin; a cross position reports isolatedMargin 0.
+        val isolated = row.text(FIELD_MARGIN_TYPE)?.lowercase() == MARGIN_ISOLATED
+        return OpenPositionRecord(
+            symbol = parsed,
+            side = side,
+            qty = amount.abs(),
+            entryPrice = row.dec(FIELD_ENTRY_PRICE)?.takeIf { it.signum() > 0 },
+            markPrice = row.dec(FIELD_MARK_PRICE)?.takeIf { it.signum() > 0 },
+            unrealizedPnl = row.dec(FIELD_UNREALIZED_PNL),
+            leverage = row.dec(FIELD_LEVERAGE)?.takeIf { it.signum() > 0 },
+            margin = row.dec(FIELD_ISOLATED_MARGIN)?.takeIf { isolated && it.signum() > 0 },
+            liquidationPrice = row.dec(FIELD_LIQUIDATION_PRICE)?.takeIf { it.signum() > 0 },
+            openedAt = null, // only `updateTime` is reported, which moves on every change
+            currency = parsed.quote,
+        )
     }
 
     override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal {
@@ -232,5 +267,13 @@ class AsterConnector(
         val FIELD_INCOME = listOf("income")
         val FIELD_ASSET = listOf("asset")
         val FIELD_BALANCE = listOf("balance")
+        val FIELD_ENTRY_PRICE = listOf("entryPrice")
+        val FIELD_MARK_PRICE = listOf("markPrice")
+        val FIELD_UNREALIZED_PNL = listOf("unRealizedProfit")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_MARGIN_TYPE = listOf("marginType")
+        val FIELD_ISOLATED_MARGIN = listOf("isolatedMargin")
+        val FIELD_LIQUIDATION_PRICE = listOf("liquidationPrice")
+        const val MARGIN_ISOLATED = "isolated"
     }
 }

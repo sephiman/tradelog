@@ -23,6 +23,9 @@ class ConnectorRegistry(connectors: List<Connector>) {
     /** The running-bot reader for [kind], or null when that venue runs no bots tradelog can read. */
     fun runningBots(kind: SourceKind): RunningBotConnector? = byKind[kind] as? RunningBotConnector
 
+    /** The open-position reader for [kind], or null when that venue cannot report them. */
+    fun openPositions(kind: SourceKind): OpenPositionConnector? = byKind[kind] as? OpenPositionConnector
+
     fun file(kind: SourceKind): FileImportConnector =
         get(kind) as? FileImportConnector ?: throw AppException.badRequest("CONNECTOR_NOT_FILE", kind.name)
 }

@@ -7,8 +7,10 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
+import java.math.MathContext
 import java.time.Duration
 import java.time.Instant
 import java.util.*
@@ -21,7 +23,7 @@ import java.util.*
 class LighterConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.lighter, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.lighter, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.LIGHTER
 
@@ -72,6 +74,44 @@ class LighterConnector(
         return account.dec(FIELD_COLLATERAL)
             ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue account $accountIndex has no collateral")
     }
+
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val idx = accountIndex(credentials)
+        return mapOpenPositions(getJson(credentials, PATH_ACCOUNT, mapOf("by" to "index", "value" to idx)), idx)
+    }
+
+    /** Test seam: map the `positions` of account [accountIndex] in a DetailedAccounts body. */
+    internal fun mapOpenPositions(root: JsonNode, accountIndex: String): List<OpenPositionRecord> {
+        val account = root.rows(ACCOUNT_PATHS).firstOrNull { it.text(FIELD_ACCOUNT_INDEX) == accountIndex }
+            ?: return emptyList()
+        return account.rows(POSITION_PATHS).mapNotNull { mapOpenPosition(it) }
+    }
+
+    private fun mapOpenPosition(p: JsonNode): OpenPositionRecord? {
+        val qty = p.dec(FIELD_POSITION)?.abs()?.takeIf { it.signum() != 0 } ?: return null
+        val sign = p.int(FIELD_SIGN) ?: return null
+        val symbol = p.text(FIELD_SYMBOL) ?: p.text(FIELD_MARKET_ID)?.let { marketMemo.get()[it] } ?: return null
+        // Cross positions share the account's collateral; only an isolated one has margin of its own.
+        val isolated = p.int(FIELD_MARGIN_MODE)?.let { it != CROSS_MARGIN_MODE } ?: false
+        return OpenPositionRecord(
+            symbol = normalizeSymbol(symbol),
+            side = if (sign < 0) PositionSide.SHORT else PositionSide.LONG,
+            qty = qty,
+            entryPrice = p.dec(FIELD_AVG_ENTRY_PRICE),
+            // No mark price field; position_value is the size valued at mark.
+            markPrice = p.dec(FIELD_POSITION_VALUE)?.abs()?.divide(qty, MathContext.DECIMAL64),
+            unrealizedPnl = p.dec(FIELD_UNREALIZED_PNL),
+            leverage = leverageFrom(p.dec(FIELD_INITIAL_MARGIN_FRACTION)),
+            margin = if (isolated) p.dec(FIELD_ALLOCATED_MARGIN) else null,
+            liquidationPrice = p.dec(FIELD_LIQUIDATION_PRICE)?.takeIf { it.signum() != 0 },
+            openedAt = null,
+            currency = SETTLE_CURRENCY,
+        )
+    }
+
+    /** `initial_margin_fraction` is a percentage: 5.00 means 5 % initial margin, so 20x. */
+    private fun leverageFrom(imfPercent: BigDecimal?): BigDecimal? =
+        imfPercent?.takeIf { it.signum() > 0 }?.let { HUNDRED.divide(it, MathContext.DECIMAL64) }
 
     override fun fetchFills(creds: ExchangeCredentials, start: Instant, end: Instant): List<RawFill> {
         val idx = accountIndex(creds)
@@ -198,6 +238,9 @@ class LighterConnector(
     private companion object {
         const val READ_ONLY_PREFIX = "ro:"
         const val PAGE_LIMIT = 100
+        const val CROSS_MARGIN_MODE = 0
+        const val SETTLE_CURRENCY = "USDC"
+        val HUNDRED: BigDecimal = BigDecimal(100)
 
         const val PATH_ACCOUNT = "/api/v1/account"
         const val PATH_TRADES = "/api/v1/trades"
@@ -227,6 +270,13 @@ class LighterConnector(
         val FIELD_ASK_ACCOUNT_PNL = listOf("ask_account_pnl")
         val FIELD_FUNDING_AMOUNT = listOf("amount", "usdc")
         val FIELD_ACCOUNT_INDEX = listOf("account_index", "index")
+        val FIELD_AVG_ENTRY_PRICE = listOf("avg_entry_price")
+        val FIELD_POSITION_VALUE = listOf("position_value")
+        val FIELD_UNREALIZED_PNL = listOf("unrealized_pnl")
+        val FIELD_INITIAL_MARGIN_FRACTION = listOf("initial_margin_fraction")
+        val FIELD_ALLOCATED_MARGIN = listOf("allocated_margin")
+        val FIELD_LIQUIDATION_PRICE = listOf("liquidation_price")
+        val FIELD_MARGIN_MODE = listOf("margin_mode")
         val FIELD_COLLATERAL = listOf("collateral") // (verify) docs give no definition; read as deposits + realized PnL
     }
 }

@@ -703,7 +703,7 @@
   },
   "bots": {
     "title": "Bots en ejecución",
-    "info": "Bots que siguen en marcha en tus exchanges de bots (Pionex), tal como los informa el exchange al abrir la pestaña Bots o al pulsar Actualizar — sin actualización en directo. Cada cifra es el total del bot desde que arrancó, así que los filtros de Periodo y Origen no se aplican aquí; el de Exchange sí. El beneficio es la cifra de Pionex: solo realizado en los grids de margen cruzado, incluido el resultado flotante en los grids spot. Una cifra que el exchange no informa se muestra como —.",
+    "info": "Bots que siguen en marcha en tus exchanges de bots (Pionex), tal como los informa el exchange al abrir la pestaña o al pulsar Actualizar — sin actualización en directo. Cada cifra es el total del bot desde que arrancó, así que los filtros de Periodo y Origen no se aplican aquí; el de Exchange sí. El beneficio es la cifra de Pionex: solo realizado en los grids de margen cruzado, incluido el resultado flotante en los grids spot. Una cifra que el exchange no informa se muestra como —.",
     "sinceStart": "Totales desde que arrancó cada bot · el filtro de Periodo no se aplica",
     "refresh": "Actualizar",
     "refreshing": "Actualizando…",
@@ -732,6 +732,32 @@
       "SHORT": "Corto",
       "NEUTRAL": "Neutral",
       "BOTH": "Largo + corto"
+    }
+  },
+  "openPositions": {
+    "title": "Posiciones abiertas",
+    "info": "Posiciones de futuros abiertas ahora mismo en tus exchanges, tal como las informa cada exchange al abrir la pestaña o al pulsar Actualizar — sin actualización en directo. El PnL no realizado es la cifra a precio de marca del propio exchange; el ROE es ese PnL sobre el margen de la posición. Los filtros de Periodo y Origen no se aplican aquí; el de Exchange sí. Una cifra que el exchange no informa se muestra como —.",
+    "refresh": "Actualizar",
+    "refreshing": "Actualizando…",
+    "loading": "Leyendo tus posiciones abiertas de los exchanges…",
+    "none": "No hay posiciones abiertas.",
+    "failed": "No se pudo leer: {{sources}}. Sus posiciones no aparecen abajo.",
+    "fetchedAt": "A fecha de {{at}}",
+    "total": "Total (posiciones en USDT/USDC/USD)",
+    "col": {
+      "position": "Posición",
+      "open": "Abierta",
+      "size": "Tamaño",
+      "entry": "Entrada",
+      "mark": "Marca",
+      "margin": "Margen",
+      "pnl": "PnL no realizado",
+      "roe": "ROE",
+      "liquidation": "Precio liq."
+    },
+    "side": {
+      "LONG": "Largo",
+      "SHORT": "Corto"
     }
   },
   "analytics": {
@@ -763,7 +789,7 @@
       "pairs": "Pares",
       "fees": "Comisiones",
       "capital": "Capital",
-      "bots": "Bots",
+      "open": "Operaciones abiertas",
       "ai": "Análisis IA"
     },
     "ai": {

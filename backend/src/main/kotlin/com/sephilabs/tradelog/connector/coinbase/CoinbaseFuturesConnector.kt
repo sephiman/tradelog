@@ -7,6 +7,7 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
@@ -23,7 +24,7 @@ import java.util.SortedMap
 class CoinbaseFuturesConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.coinbaseFutures, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.coinbaseFutures, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.COINBASE_FUTURES
 
@@ -71,6 +72,36 @@ class CoinbaseFuturesConnector(
             exposure[instrument] = size
         }
         return exposure
+    }
+
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val body = rpc("private/get_positions", mapOf("currency" to SETTLE_CURRENCY, "kind" to "future"))
+        return postJson(credentials, JSON_RPC_PATH, body).rows("result").mapNotNull { mapOpenPosition(it) }
+    }
+
+    private fun mapOpenPosition(n: JsonNode): OpenPositionRecord? {
+        val instrument = n.text(FIELD_INSTRUMENT) ?: return null
+        if (!instrument.uppercase().endsWith("-PERPETUAL")) return null
+        val side = when (n.text(FIELD_DIRECTION)?.lowercase()) {
+            "buy" -> PositionSide.LONG
+            "sell" -> PositionSide.SHORT
+            else -> return null
+        }
+        // Futures `size` is quote-denominated; `size_currency` is the same position in base units.
+        val qty = n.dec(FIELD_SIZE_CURRENCY)?.abs()?.takeIf { it.signum() > 0 } ?: return null
+        return OpenPositionRecord(
+            symbol = normalizeSymbol(instrument),
+            side = side,
+            qty = qty,
+            entryPrice = n.dec(FIELD_AVERAGE_PRICE),
+            markPrice = n.dec(FIELD_MARK_PRICE),
+            unrealizedPnl = n.dec(FIELD_FLOATING_PNL),
+            leverage = n.dec(FIELD_LEVERAGE)?.takeIf { it.signum() > 0 },
+            margin = n.dec(FIELD_INITIAL_MARGIN)?.takeIf { it.signum() > 0 },
+            liquidationPrice = n.dec(FIELD_LIQUIDATION_PRICE)?.takeIf { it.signum() > 0 },
+            openedAt = null,
+            currency = SETTLE_CURRENCY,
+        )
     }
 
     /** Sums the USDC and USDT cash `balance`, which excludes open futures PnL (that sits in `equity`). */
@@ -179,6 +210,7 @@ class CoinbaseFuturesConnector(
         const val JSON_RPC_PATH = "/api/v2"
         const val PAGE_SIZE = 1000
         const val TOKEN_TTL_MINUTES = 14L
+        const val SETTLE_CURRENCY = "USDC"
 
         val STABLECOINS = listOf("USDC", "USDT")
 
@@ -192,6 +224,13 @@ class CoinbaseFuturesConnector(
         val FIELD_TIMESTAMP_MS = listOf("timestamp")
         val FIELD_CURRENCY = listOf("currency")
         val FIELD_BALANCE = listOf("balance")
+        val FIELD_SIZE_CURRENCY = listOf("size_currency")
+        val FIELD_AVERAGE_PRICE = listOf("average_price")
+        val FIELD_MARK_PRICE = listOf("mark_price")
+        val FIELD_FLOATING_PNL = listOf("floating_profit_loss")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_INITIAL_MARGIN = listOf("initial_margin")
+        val FIELD_LIQUIDATION_PRICE = listOf("estimated_liquidation_price")
 
         val tokens = mutableMapOf<String, Token>()
     }

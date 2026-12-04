@@ -22,6 +22,9 @@ function serve(kinds: DataSource["kind"][]) {
     if (url.endsWith("/data-sources")) {
       return { data: kinds.map((kind, i) => ({ id: `s${i}`, kind, label: kind, status: "ACTIVE" })) };
     }
+    if (url.endsWith("/open-positions")) {
+      return { data: { fetchedAt: "2026-12-04T12:00:00Z", sources: 1, positions: [], failedSources: [] } };
+    }
     if (url.endsWith("/bots/running")) {
       runningCalls();
       return { data: running };
@@ -56,29 +59,40 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("dashboard bots tab", () => {
+describe("dashboard open operations tab", () => {
   it("shows running bots only on their own tab, and reads them only once it opens", async () => {
     const runningCalls = serve(["PIONEX"]);
     renderPage();
 
-    await waitFor(() => expect(tab("bots")).toBeInTheDocument());
+    await waitFor(() => expect(tab("open")).toBeInTheDocument());
     fireEvent.click(tab("capital") as HTMLElement);
     expect(screen.queryByText(i18n.t("bots.title"))).not.toBeInTheDocument();
     expect(runningCalls).not.toHaveBeenCalled();
 
-    fireEvent.click(tab("bots") as HTMLElement);
+    fireEvent.click(tab("open") as HTMLElement);
 
     expect(await screen.findByText(i18n.t("bots.title"))).toBeInTheDocument();
     expect(await screen.findByText(i18n.t("bots.sinceStart"))).toBeInTheDocument();
     expect(runningCalls).toHaveBeenCalledTimes(1);
   });
 
-  it("offers no bots tab for a profile without a bot venue", async () => {
+  it("shows only open positions for a futures exchange with no bots", async () => {
     serve(["BINANCE_FUTURES"]);
     renderPage();
 
+    fireEvent.click(await screen.findByRole("tab", { name: i18n.t("analytics.tab.open") }));
+
+    expect(await screen.findByText(i18n.t("openPositions.title"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("bots.title"))).not.toBeInTheDocument();
+  });
+
+  it("offers no open operations tab when no source can report them", async () => {
+    serve(["JOURNAL_CSV"]);
+    renderPage();
+
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/profiles/p1/data-sources"));
-    expect(tab("capital")).toBeInTheDocument();
-    expect(tab("bots")).not.toBeInTheDocument();
+    await screen.findByRole("tab", { name: i18n.t("analytics.tab.capital") });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(tab("open")).not.toBeInTheDocument();
   });
 });

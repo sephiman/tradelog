@@ -703,7 +703,7 @@
   },
   "bots": {
     "title": "Running bots",
-    "info": "Bots still running on your bot exchanges (Pionex), as the exchange reports them when the Bots tab opens or when you press Refresh — no live updates. Every figure is the bot's total since it started, so the Period and Origin filters don't apply here; the Exchange filter does. Profit is Pionex's own figure: realized only for cross-margin grids, including the floating result for spot grids. A figure the exchange doesn't report shows —.",
+    "info": "Bots still running on your bot exchanges (Pionex), as the exchange reports them when the tab opens or when you press Refresh — no live updates. Every figure is the bot's total since it started, so the Period and Origin filters don't apply here; the Exchange filter does. Profit is Pionex's own figure: realized only for cross-margin grids, including the floating result for spot grids. A figure the exchange doesn't report shows —.",
     "sinceStart": "Totals since each bot started · the Period filter doesn't apply",
     "refresh": "Refresh",
     "refreshing": "Refreshing…",
@@ -732,6 +732,32 @@
       "SHORT": "Short",
       "NEUTRAL": "Neutral",
       "BOTH": "Long + short"
+    }
+  },
+  "openPositions": {
+    "title": "Open positions",
+    "info": "Futures positions open right now on your exchanges, as each exchange reports them when the tab opens or when you press Refresh — no live updates. Unrealized PnL is the exchange's own mark-to-market figure; ROE is that PnL over the position's margin. The Period and Origin filters don't apply here; Exchange does. A figure the exchange doesn't report shows —.",
+    "refresh": "Refresh",
+    "refreshing": "Refreshing…",
+    "loading": "Reading your open positions from the exchanges…",
+    "none": "No open positions.",
+    "failed": "Could not read: {{sources}}. Their positions are missing below.",
+    "fetchedAt": "As of {{at}}",
+    "total": "Total (USDT/USDC/USD positions)",
+    "col": {
+      "position": "Position",
+      "open": "Open for",
+      "size": "Size",
+      "entry": "Entry",
+      "mark": "Mark",
+      "margin": "Margin",
+      "pnl": "Unrealized PnL",
+      "roe": "ROE",
+      "liquidation": "Liq. price"
+    },
+    "side": {
+      "LONG": "Long",
+      "SHORT": "Short"
     }
   },
   "analytics": {
@@ -763,7 +789,7 @@
       "pairs": "Pairs",
       "fees": "Fees",
       "capital": "Capital",
-      "bots": "Bots",
+      "open": "Open operations",
       "ai": "AI analysis"
     },
     "ai": {

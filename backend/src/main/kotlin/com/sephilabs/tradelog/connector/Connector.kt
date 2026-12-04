@@ -45,6 +45,11 @@ interface RunningBotConnector : ApiConnector {
     fun fetchRunningBots(credentials: ExchangeCredentials): List<RunningBotRecord>
 }
 
+/** An API source that can report the futures positions open right now, read on demand. */
+interface OpenPositionConnector : ApiConnector {
+    fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord>
+}
+
 /** File-import source with no API (Quantfury PDF "Trading History Report"). */
 interface FileImportConnector : Connector {
     fun parse(input: InputStream): List<PositionRecord>

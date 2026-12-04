@@ -22,7 +22,7 @@ import java.util.SortedMap
 class ToobitConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.toobit, mapper, props), BalanceConnector {
+) : ClosedPositionConnector(props.connectors.toobit, mapper, props), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.TOOBIT
 
@@ -108,6 +108,38 @@ class ToobitConnector(
         }
     }
 
+    /** USDT-M only (the endpoint's default `category`), matching the closed-position and balance reads. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val rows = getJson(credentials, PATH_OPEN_POSITIONS).rows(ROW_ROOT)
+        if (rows.isEmpty()) return emptyList()
+        val sizes = contractSizes.get()
+        return rows.mapNotNull { mapOpenPosition(it, sizes) }
+    }
+
+    private fun mapOpenPosition(row: JsonNode, sizes: ContractSizes): OpenPositionRecord? {
+        val symbolRaw = row.text(FIELD_SYMBOL) ?: return null
+        val contracts = row.dec(FIELD_OPEN_CONTRACTS)?.takeIf { it.signum() != 0 } ?: return null
+        val side = when (row.text(FIELD_SIDE)?.uppercase()) {
+            SIDE_LONG -> PositionSide.LONG
+            SIDE_SHORT -> PositionSide.SHORT
+            else -> return null
+        }
+        val symbol = normalizeSymbol(symbolRaw)
+        return OpenPositionRecord(
+            symbol = symbol,
+            side = side,
+            qty = contracts.abs().multiply(sizes.of(symbolRaw)),
+            entryPrice = row.dec(FIELD_AVG_PX)?.takeIf { it.signum() > 0 },
+            markPrice = row.dec(FIELD_MARK_PX)?.takeIf { it.signum() > 0 },
+            unrealizedPnl = row.dec(FIELD_UNREALIZED_PNL),
+            leverage = row.dec(FIELD_LEVERAGE)?.takeIf { it.signum() > 0 },
+            margin = row.dec(FIELD_MARGIN)?.takeIf { it.signum() > 0 },
+            liquidationPrice = row.dec(FIELD_LIQUIDATION_PX)?.takeIf { it.signum() > 0 },
+            openedAt = null, // the endpoint reports no time at all
+            currency = symbol.quote,
+        )
+    }
+
     /** Test seam: map a raw history-positions body with explicit contract sizes. */
     internal fun mapRows(node: JsonNode, sizes: ContractSizes): List<PositionRecord> =
         node.rows(ROW_ROOT).mapNotNull { (mapPosition(it, sizes) as? Mapped.Ok)?.value }
@@ -155,6 +187,7 @@ class ToobitConnector(
         const val PATH_HISTORY = "/api/v1/futures/historyPositions"
         const val PATH_EXCHANGE_INFO = "/api/v1/exchangeInfo"
         const val PATH_BALANCE = "/api/v1/futures/balance"
+        const val PATH_OPEN_POSITIONS = "/api/v1/futures/positions"
         const val LIMIT = 1000 // documented maximum
         const val MAX_PAGES = 100
         const val STATUS_CLOSED = "CLOSED"
@@ -183,6 +216,13 @@ class ToobitConnector(
         val FIELD_GROSS_PNL = listOf("realizedPnlWithoutFee")
         val FIELD_OPEN_FEE = listOf("openFee")
         val FIELD_CLOSE_FEE = listOf("closeFee")
+        val FIELD_OPEN_CONTRACTS = listOf("position")
+        val FIELD_AVG_PX = listOf("avgPrice")
+        val FIELD_MARK_PX = listOf("markPrice")
+        val FIELD_UNREALIZED_PNL = listOf("unrealizedPnL", "unrealizedPnl")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_MARGIN = listOf("margin")
+        val FIELD_LIQUIDATION_PX = listOf("flp")
         val FIELD_CONTRACT_MULTIPLIER = listOf("contractMultiplier")
         val STABLECOINS = setOf("USDT", "USDC")
         val FIELD_COIN = listOf("coin")

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.ExchangeCredentials
+import com.sephilabs.tradelog.connector.Symbol
 import com.sephilabs.tradelog.connector.SyncCursor
 import com.sephilabs.tradelog.position.PositionSide
 import com.sun.net.httpserver.HttpServer
@@ -191,6 +192,64 @@ class BingxConnectorTest {
         val records = connector().fetchClosedPositions(creds, SyncCursor(), null).records
 
         assertThat(records).hasSize(1)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Open positions
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun `maps a usdt long and a usdc short and skips flat rows`() {
+        positionsAnswer = {
+            """{"code":0,"msg":"","data":[
+                {"positionId":"1792480725958881280","symbol":"LTC-USDT","currency":"USDT","positionAmt":"0.1","availableAmt":"0.1",
+                 "positionSide":"LONG","isolated":false,"avgPrice":"83.53","initialMargin":"1.3922","margin":"0.3528","leverage":6,
+                 "unrealizedProfit":"-1.0393","realisedProfit":"-0.2119","liquidationPrice":61.25,"pnlRatio":"-0.7465",
+                 "maxMarginReduction":"0.0000","riskRate":"0.0008","markPrice":"73.14","positionValue":"7.3136","updateTime":1721088016688},
+                {"positionId":"1735000000000000052","symbol":"BTC-USDC","currency":"USDC","positionAmt":"0.0314","availableAmt":"0.0314",
+                 "positionSide":"SHORT","isolated":true,"avgPrice":"75586.05","initialMargin":"118.6701","leverage":20,
+                 "unrealizedProfit":"-0.0003","realisedProfit":"-4.0346","liquidationPrice":0},
+                {"positionId":"1735000000000000099","symbol":"ETH-USDT","currency":"USDT","positionAmt":"0","positionSide":"LONG",
+                 "avgPrice":"0","initialMargin":"0","leverage":10,"unrealizedProfit":"0","liquidationPrice":0}]}"""
+        }
+
+        val positions = connector().fetchOpenPositions(creds)
+
+        assertThat(positions).hasSize(2)
+        val long = positions.first { it.side == PositionSide.LONG }
+        assertThat(long.symbol).isEqualTo(Symbol("LTC", "USDT"))
+        assertThat(long.qty).isEqualByComparingTo("0.1")
+        assertThat(long.entryPrice).isEqualByComparingTo("83.53")
+        assertThat(long.markPrice).isEqualByComparingTo("73.14")
+        assertThat(long.unrealizedPnl).isEqualByComparingTo("-1.0393")
+        assertThat(long.leverage).isEqualByComparingTo("6")
+        assertThat(long.margin).isEqualByComparingTo("1.3922")
+        assertThat(long.liquidationPrice).isEqualByComparingTo("61.25")
+        assertThat(long.currency).isEqualTo("USDT")
+
+        val short = positions.first { it.side == PositionSide.SHORT }
+        assertThat(short.symbol).isEqualTo(Symbol("BTC", "USDC"))
+        assertThat(short.qty).isEqualByComparingTo("0.0314")
+        assertThat(short.margin).isEqualByComparingTo("118.6701")
+        assertThat(short.currency).isEqualTo("USDC")
+        assertThat(short.liquidationPrice).isNull()
+        assertThat(short.markPrice).isNull()
+        assertThat(short.openedAt).isNull()
+    }
+
+    @Test
+    fun `a one-way row without a position side takes its direction from the amount sign`() {
+        positionsAnswer = {
+            """{"code":0,"msg":"","data":[{"symbol":"SOL-USDT","positionAmt":"-2.5","avgPrice":"150","leverage":5}]}"""
+        }
+
+        val position = connector().fetchOpenPositions(creds).single()
+
+        assertThat(position.side).isEqualTo(PositionSide.SHORT)
+        assertThat(position.qty).isEqualByComparingTo("2.5")
+        assertThat(position.currency).isEqualTo("USDT")
+        assertThat(position.unrealizedPnl).isNull()
+        assertThat(position.margin).isNull()
     }
 
     // ---------------------------------------------------------------------------------------------

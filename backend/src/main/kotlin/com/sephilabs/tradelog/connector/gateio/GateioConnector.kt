@@ -22,7 +22,7 @@ import java.util.SortedMap
 class GateioConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.gateio, mapper, props), BalanceConnector {
+) : ClosedPositionConnector(props.connectors.gateio, mapper, props), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.GATEIO_FUTURES
 
@@ -93,6 +93,43 @@ class GateioConnector(
         getJson(credentials, pathAccount).dec(FIELD_TOTAL)
             ?: throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue futures account has no `total`")
 
+    /** `holding=true` lists only real positions; with no `positions_limit` Gate returns them all at once. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val root = getJson(credentials, pathPositions, mapOf("holding" to "true"))
+        if (root.rows(ROW_PATHS).isEmpty()) return emptyList()
+        return mapOpenRows(root, contractSizes.get())
+    }
+
+    /** Test seam: map a raw `positions` body with explicit contract sizes. */
+    internal fun mapOpenRows(node: JsonNode, sizes: ContractSizes): List<OpenPositionRecord> =
+        node.rows(ROW_PATHS).mapNotNull { mapOpenPosition(it, sizes) }
+
+    private fun mapOpenPosition(row: JsonNode, sizes: ContractSizes): OpenPositionRecord? {
+        val contract = row.text(FIELD_CONTRACT) ?: return null
+        val contracts = row.dec(FIELD_SIZE)?.takeIf { it.signum() != 0 } ?: return null
+        // Single mode signs `size`; dual mode also names the leg in `mode`.
+        val short = contracts.signum() < 0 || row.text(FIELD_MODE)?.lowercase() == MODE_DUAL_SHORT
+        return OpenPositionRecord(
+            symbol = normalizeSymbol(contract),
+            side = if (short) PositionSide.SHORT else PositionSide.LONG,
+            qty = contracts.abs().multiply(sizes.of(contract)),
+            entryPrice = row.dec(FIELD_ENTRY_PRICE)?.takeIf { it.signum() > 0 },
+            markPrice = row.dec(FIELD_MARK_PRICE)?.takeIf { it.signum() > 0 },
+            unrealizedPnl = row.dec(FIELD_UNREALISED_PNL),
+            leverage = leverageOf(row),
+            margin = row.dec(FIELD_MARGIN),
+            liquidationPrice = row.dec(FIELD_LIQ_PRICE)?.takeIf { it.signum() > 0 },
+            openedAt = row.instant(FIELD_POSITION_OPEN_TIME)?.takeIf { it.epochSecond > 0 },
+            currency = SETTLE.uppercase(),
+        )
+    }
+
+    /** `lever` is replacing the pair below; `leverage` 0 means cross, whose leverage is `cross_leverage_limit`. */
+    private fun leverageOf(row: JsonNode): BigDecimal? =
+        row.dec(FIELD_LEVER)?.takeIf { it.signum() > 0 }
+            ?: row.dec(FIELD_LEVERAGE)?.takeIf { it.signum() > 0 }
+            ?: row.dec(FIELD_CROSS_LEVERAGE_LIMIT)?.takeIf { it.signum() > 0 }
+
     /** Test seam: map a raw `position_close` body with explicit contract sizes. */
     internal fun mapRows(node: JsonNode, sizes: ContractSizes): List<PositionRecord> =
         node.rows(ROW_PATHS).mapNotNull { (mapPosition(it, sizes) as? Mapped.Ok)?.value }
@@ -143,12 +180,14 @@ class GateioConnector(
 
     private val pathHistory: String get() = "$PREFIX/futures/$SETTLE/position_close"
     private val pathAccount: String get() = "$PREFIX/futures/$SETTLE/accounts"
+    private val pathPositions: String get() = "$PREFIX/futures/$SETTLE/positions"
 
     private companion object {
         const val PREFIX = "/api/v4"
         const val SETTLE = "usdt"
         const val LIMIT = 100
         const val MAX_PAGES = 100
+        const val MODE_DUAL_SHORT = "dual_short"
 
         /** A successful list response is the array itself, so the row path is the document root. */
         val ROW_PATHS = listOf("")
@@ -167,5 +206,16 @@ class GateioConnector(
         val FIELD_MULTIPLIER = listOf("quanto_multiplier")
         val FIELD_ERROR_LABEL = listOf("label")
         val FIELD_TOTAL = listOf("total")
+        val FIELD_SIZE = listOf("size")
+        val FIELD_MODE = listOf("mode")
+        val FIELD_ENTRY_PRICE = listOf("entry_price")
+        val FIELD_MARK_PRICE = listOf("mark_price")
+        val FIELD_UNREALISED_PNL = listOf("unrealised_pnl")
+        val FIELD_LEVER = listOf("lever")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_CROSS_LEVERAGE_LIMIT = listOf("cross_leverage_limit")
+        val FIELD_MARGIN = listOf("margin")
+        val FIELD_LIQ_PRICE = listOf("liq_price", "liquidation_price")
+        val FIELD_POSITION_OPEN_TIME = listOf("open_time")
     }
 }

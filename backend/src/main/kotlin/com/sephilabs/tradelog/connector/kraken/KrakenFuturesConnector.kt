@@ -7,6 +7,7 @@ import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
+import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.time.Instant
@@ -22,7 +23,7 @@ import java.util.SortedMap
 class KrakenFuturesConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ReconstructingConnector(props.connectors.kraken, mapper), BalanceConnector {
+) : ReconstructingConnector(props.connectors.kraken, mapper), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.KRAKEN_FUTURES
 
@@ -127,6 +128,52 @@ class KrakenFuturesConnector(
             .fold(BigDecimal.ZERO, BigDecimal::add)
     }
 
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val positions = getJson(credentials, PATH_OPEN_POSITIONS)
+        if (positions.rows(OPEN_POSITION_PATHS).none { isLinear(it) }) return emptyList()
+        return mapOpenPositions(positions, markPrices())
+    }
+
+    /** `/openpositions` has no mark price; the public tickers carry it. Best-effort: empty on failure. */
+    private fun markPrices(): Map<String, BigDecimal> {
+        val root = publicJson(PATH_TICKERS) ?: return emptyMap()
+        return root.rows(TICKER_PATHS).mapNotNull { t ->
+            val symbol = t.text(FIELD_SYMBOL)?.uppercase() ?: return@mapNotNull null
+            val mark = t.dec(FIELD_MARK_PRICE) ?: return@mapNotNull null
+            symbol to mark
+        }.toMap()
+    }
+
+    /** Test seam: map an `/openpositions` body, given mark prices keyed by upper-case venue symbol. */
+    internal fun mapOpenPositions(node: JsonNode, markPrices: Map<String, BigDecimal>): List<OpenPositionRecord> =
+        node.rows(OPEN_POSITION_PATHS).filter { isLinear(it) }.mapNotNull { mapOpenPosition(it, markPrices) }
+
+    private fun isLinear(n: JsonNode): Boolean = n.text(FIELD_SYMBOL)?.uppercase()?.startsWith(LINEAR_PREFIX) == true
+
+    private fun mapOpenPosition(n: JsonNode, markPrices: Map<String, BigDecimal>): OpenPositionRecord? {
+        val symbol = n.text(FIELD_SYMBOL)?.uppercase() ?: return null
+        val size = n.dec(FIELD_SIZE)?.abs()?.takeIf { it.signum() != 0 } ?: return null
+        val side = when (n.text(FIELD_SIDE)?.lowercase()) {
+            SIDE_LONG -> PositionSide.LONG
+            SIDE_SHORT -> PositionSide.SHORT
+            else -> return null
+        }
+        return OpenPositionRecord(
+            symbol = normalizeSymbol(symbol),
+            side = side,
+            qty = size,
+            entryPrice = n.dec(FIELD_PRICE),
+            markPrice = markPrices[symbol],
+            unrealizedPnl = n.dec(FIELD_UNREALIZED_PNL),
+            // Only an isolated position carries its chosen leverage; a cross position reports none.
+            leverage = n.dec(FIELD_MAX_FIXED_LEVERAGE),
+            margin = null,
+            liquidationPrice = null,
+            openedAt = n.instant(FIELD_TIME),
+            currency = n.text(FIELD_PNL_CURRENCY)?.uppercase() ?: DEFAULT_PNL_CURRENCY,
+        )
+    }
+
     /** Test seam: map a raw `/fills` body into fills, dropping unmappable rows. */
     internal fun mapFills(node: JsonNode): List<RawFill> =
         node.rows(ROW_PATHS).mapNotNull { (mapFill(it) as? Mapped.Ok)?.value }
@@ -156,12 +203,17 @@ class KrakenFuturesConnector(
     private companion object {
         const val PATH_FILLS = "/derivatives/api/v3/fills"
         const val PATH_ACCOUNTS = "/derivatives/api/v3/accounts"
+        const val PATH_OPEN_POSITIONS = "/derivatives/api/v3/openpositions"
+        const val PATH_TICKERS = "/derivatives/api/v3/tickers"
         const val DERIVATIVES_PREFIX = "/derivatives"
         const val PAGE_LIMIT = 100 // fixed page size; there is no limit parameter
         const val MAX_PAGES = 200
         const val SINGLE_WINDOW_DAYS = 730L
 
         const val RESULT_SUCCESS = "success"
+        const val SIDE_LONG = "long"
+        const val SIDE_SHORT = "short"
+        const val DEFAULT_PNL_CURRENCY = "USD"
 
         /** Multi-collateral linear perpetuals, whose size is a base amount and PnL is quote-settled. */
         const val LINEAR_PREFIX = "PF_"
@@ -182,5 +234,12 @@ class KrakenFuturesConnector(
         val FIELD_PRICE = listOf("price")
         val FIELD_SIZE = listOf("size")
         val FIELD_TIME = listOf("fillTime")
+
+        val OPEN_POSITION_PATHS = listOf("openPositions")
+        val TICKER_PATHS = listOf("tickers")
+        val FIELD_UNREALIZED_PNL = listOf("unrealizedPnl")
+        val FIELD_MAX_FIXED_LEVERAGE = listOf("maxFixedLeverage")
+        val FIELD_PNL_CURRENCY = listOf("pnlCurrency")
+        val FIELD_MARK_PRICE = listOf("markPrice")
     }
 }

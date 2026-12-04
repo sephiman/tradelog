@@ -19,7 +19,7 @@ import java.util.UUID
 class BitunixConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.bitunix, mapper, props), BalanceConnector {
+) : ClosedPositionConnector(props.connectors.bitunix, mapper, props), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.BITUNIX
 
@@ -110,6 +110,31 @@ class BitunixConnector(
         )
     }
 
+    /** Unpaged: Bitunix returns every pending position in one reply. It reports no mark price. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> =
+        getJson(credentials, PATH_PENDING).rows(ROW_PATHS).mapNotNull(::mapOpenPosition)
+
+    private fun mapOpenPosition(row: JsonNode): OpenPositionRecord? {
+        val symbolRaw = row.text(FIELD_SYMBOL) ?: return null
+        val qty = row.dec(FIELD_QTY)?.takeIf { it.signum() != 0 } ?: return null
+        val side = row.text(FIELD_SIDE)?.let(::parseSide)
+            ?: if (qty.signum() < 0) PositionSide.SHORT else PositionSide.LONG
+        return OpenPositionRecord(
+            symbol = normalizeSymbol(symbolRaw),
+            side = side,
+            qty = qty.abs(),
+            entryPrice = row.dec(FIELD_ENTRY),
+            markPrice = null,
+            unrealizedPnl = row.dec(FIELD_UNREALIZED_PNL),
+            leverage = row.dec(FIELD_LEVERAGE),
+            margin = row.dec(FIELD_MARGIN),
+            // Bitunix reports 0 or less when the position carries no liquidation price.
+            liquidationPrice = row.dec(FIELD_LIQ_PRICE)?.takeIf { it.signum() > 0 },
+            openedAt = row.instant(FIELD_OPEN_TIME),
+            currency = MARGIN_COIN,
+        )
+    }
+
     private fun parseSide(raw: String?): PositionSide = when (raw?.uppercase()) {
         "SELL", "SHORT", "2" -> PositionSide.SHORT
         else -> PositionSide.LONG
@@ -118,6 +143,7 @@ class BitunixConnector(
     private companion object {
         const val PATH_HISTORY = "/api/v1/futures/position/get_history_positions"
         const val PATH_ACCOUNT = "/api/v1/futures/account"
+        const val PATH_PENDING = "/api/v1/futures/position/get_pending_positions"
         const val MARGIN_COIN = "USDT" // USDT-M futures
         const val LIMIT = 100
         const val MAX_PAGES = 50
@@ -141,5 +167,8 @@ class BitunixConnector(
         val FIELD_AVAILABLE = listOf("available")
         val FIELD_FROZEN = listOf("frozen") // locked by open orders
         val FIELD_MARGIN = listOf("margin") // locked by positions
+        val FIELD_UNREALIZED_PNL = listOf("unrealizedPNL", "unrealizedPnl")
+        val FIELD_LEVERAGE = listOf("leverage")
+        val FIELD_LIQ_PRICE = listOf("liqPrice")
     }
 }

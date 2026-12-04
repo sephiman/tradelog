@@ -63,6 +63,30 @@ const RUNNING_BOT_KINDS: ReadonlySet<SourceKind> = new Set<SourceKind>(["PIONEX"
 
 export const hasRunningBots = (kind: SourceKind): boolean => RUNNING_BOT_KINDS.has(kind);
 
+/** Futures venues that can report their open positions. Mirrors the backend's `OpenPositionConnector` implementations. */
+const OPEN_POSITION_KINDS: ReadonlySet<SourceKind> = new Set<SourceKind>([
+  "BITUNIX",
+  "BINGX",
+  "BINANCE_FUTURES",
+  "BYBIT",
+  "OKX",
+  "BITGET",
+  "BITGET_CLASSIC",
+  "KRAKEN_FUTURES",
+  "GATEIO_FUTURES",
+  "MEXC_FUTURES",
+  "KUCOIN_FUTURES",
+  "TOOBIT",
+  "COINBASE_FUTURES",
+  "COINBASE_EU_FUTURES",
+  "HYPERLIQUID",
+  "ASTER",
+  "LIGHTER",
+  "GRVT",
+]);
+
+export const hasOpenPositions = (kind: SourceKind): boolean => OPEN_POSITION_KINDS.has(kind);
+
 /**
  * The platform each key comes from, which is why several say "Futures". NOT the backend's
  * `venueLabel` — that is the shorter venue identity capital and ROI group by ("Binance", "KuCoin").

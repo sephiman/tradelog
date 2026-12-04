@@ -20,7 +20,7 @@ import java.util.SortedMap
 class OkxConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.okx, mapper, props), BalanceConnector {
+) : ClosedPositionConnector(props.connectors.okx, mapper, props), BalanceConnector, OpenPositionConnector {
 
     override val kind = SourceKind.OKX
 
@@ -148,7 +148,45 @@ class OkxConnector(
         }
     }
 
+    /** One unpaged read: OKX returns every open position of the instrument type at once. */
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> {
+        val rows = getJson(credentials, PATH_POSITIONS, mapOf("instType" to INST_TYPE)).rows(ROW_PATHS)
+        if (rows.isEmpty()) return emptyList()
+        val sizes = contractSizes.get()
+        return rows.mapNotNull { mapOpenPosition(it, sizes) }
+    }
+
+    private fun mapOpenPosition(row: JsonNode, sizes: ContractSizes): OpenPositionRecord? {
+        val instId = row.text(FIELD_INST_ID) ?: return null
+        val symbol = normalizeSymbol(instId)
+        // Inverse swaps size contracts in USD, not base, so only linear ones scale by ctVal into base.
+        if (symbol.quote !in LINEAR_QUOTES) return null
+        val contracts = row.dec(FIELD_POS)?.takeIf { it.signum() != 0 } ?: return null
+        // Long/short mode names the side; net mode signs `pos` instead.
+        val side = when (row.text(FIELD_POS_SIDE)?.lowercase()) {
+            "long" -> PositionSide.LONG
+            "short" -> PositionSide.SHORT
+            else -> if (contracts.signum() < 0) PositionSide.SHORT else PositionSide.LONG
+        }
+        val isolated = row.text(FIELD_MGN_MODE)?.lowercase() == "isolated"
+        return OpenPositionRecord(
+            symbol = symbol,
+            side = side,
+            qty = contracts.abs().multiply(sizes.of(instId)),
+            entryPrice = row.dec(FIELD_AVG_PX),
+            markPrice = row.dec(FIELD_MARK_PX),
+            unrealizedPnl = row.dec(FIELD_UPL),
+            leverage = row.dec(FIELD_LEVER),
+            // `margin` is only filled for isolated positions, `imr` only for cross ones.
+            margin = row.dec(if (isolated) FIELD_ISOLATED_MARGIN else FIELD_IMR),
+            liquidationPrice = row.dec(FIELD_LIQ_PX)?.takeIf { it.signum() > 0 },
+            openedAt = row.instant(FIELD_OPEN_TIME),
+            currency = row.text(FIELD_CCY) ?: symbol.quote,
+        )
+    }
+
     private companion object {
+        const val PATH_POSITIONS = "/api/v5/account/positions"
         const val PATH_BALANCE = "/api/v5/account/balance"
         const val PATH_HISTORY = "/api/v5/account/positions-history"
         const val PATH_INSTRUMENTS = "/api/v5/public/instruments"
@@ -179,6 +217,16 @@ class OkxConnector(
         val FIELD_FUNDING = listOf("fundingFee")
         val FIELD_LIQ_PENALTY = listOf("liqPenalty")
         val FIELD_CT_VAL = listOf("ctVal")
+        val FIELD_POS = listOf("pos")
+        val FIELD_POS_SIDE = listOf("posSide")
+        val FIELD_MGN_MODE = listOf("mgnMode")
+        val FIELD_AVG_PX = listOf("avgPx")
+        val FIELD_MARK_PX = listOf("markPx")
+        val FIELD_UPL = listOf("upl")
+        val FIELD_LEVER = listOf("lever")
+        val FIELD_IMR = listOf("imr")
+        val FIELD_ISOLATED_MARGIN = listOf("margin")
+        val FIELD_LIQ_PX = listOf("liqPx")
         val DETAIL_PATHS = listOf("details")
         val FIELD_CCY = listOf("ccy")
         val FIELD_CASH_BAL = listOf("cashBal")
