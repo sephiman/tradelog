@@ -789,6 +789,7 @@
       "pairs": "Pares",
       "fees": "Comisiones",
       "capital": "Capital",
+      "taxes": "Impuestos",
       "open": "Operaciones abiertas",
       "ai": "Análisis IA"
     },
@@ -1108,5 +1109,39 @@
     "emailInvalid": "Introduce un correo electrónico válido",
     "passwordTooShort": "La contraseña debe tener al menos 8 caracteres",
     "passwordConfirmationMismatch": "Las dos contraseñas no coinciden"
+  },
+  "taxes": {
+    "disclaimer": "Estimación orientativa, no asesoramiento fiscal. Usa el PnL neto (con comisiones y funding) de las operaciones cerradas de este perfil, pasado a EUR con el cambio EUR/USD de cada día (USDT ≈ USD). No incluye otros ingresos, patrimonio ni perfiles. Contrástalo con un asesor o con la Agencia Tributaria / Belastingdienst.",
+    "provisional": "provisional",
+    "spain": {
+      "title": "España — IRPF, base del ahorro",
+      "info": "Las ganancias y pérdidas de trading (spot, futuros, derivados) son ganancias patrimoniales de la base del ahorro. Se compensan dentro del año; el saldo negativo se compensa con ganancias de los 4 años siguientes. Escala estatal + autonómica general: 19 % hasta 6.000 €, 21 % hasta 50.000 €, 23 % hasta 200.000 €, 27 % hasta 300.000 € y 30 % por encima (desde 2025). No aplica la compensación del 25 % con rendimientos del capital mobiliario ni escalas forales.",
+      "summary": "En España tributas por lo que ganas: el beneficio neto realizado cada año, después de compensar pérdidas de años anteriores."
+    },
+    "nl": {
+      "title": "Países Bajos — Box 3",
+      "info": "Box 3 grava un rendimiento ficticio (forfaitair rendement) sobre el patrimonio a 1 de enero (peildatum), por encima del mínimo exento (heffingsvrij vermogen; el doble con pareja fiscal). Las criptomonedas cuentan como 'overige bezittingen'. Se usa el capital registrado en la app a 1 de enero, o el último valor anterior de cada exchange.",
+      "summary": "En Países Bajos solo se tributa por el patrimonio que tienes a 1 de enero, no por las ganancias ni las pérdidas del trading durante el año.",
+      "none": "Box 3 con rendimiento ficticio solo se calcula desde 2022.",
+      "noCapital": "No hay capital registrado a 1 de enero",
+      "footnote": "Rendimiento real = PnL neto realizado del año en EUR, solo como referencia: si tu rendimiento real (incluido el no realizado) es menor que el ficticio, puedes declarar el real (tegenbewijsregeling). Incluye solo el capital de los exchanges de este perfil; suma cuentas bancarias, otras inversiones y deudas para el cálculo real."
+    },
+    "col": {
+      "year": "Año",
+      "trades": "Operaciones",
+      "gains": "Ganancias",
+      "losses": "Pérdidas",
+      "net": "Saldo neto",
+      "lossesApplied": "Pérdidas compensadas",
+      "taxableBase": "Base liquidable",
+      "tax": "Cuota estimada",
+      "carryForward": "Pérdidas pendientes",
+      "wealth": "Patrimonio 1 ene",
+      "allowance": "Mínimo exento",
+      "deemedPct": "Rendimiento ficticio %",
+      "deemedReturn": "Rendimiento ficticio",
+      "rate": "Tipo",
+      "actualReturn": "Rendimiento real"
+    }
   }
 }

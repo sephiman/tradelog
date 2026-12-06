@@ -1,9 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/cn";
 
-export type ViewKey = "all" | "summary" | "performance" | "behavior" | "streaks" | "pairs" | "fees" | "capital" | "open" | "ai";
+export type ViewKey = "all" | "summary" | "performance" | "behavior" | "streaks" | "pairs" | "fees" | "capital" | "taxes" | "open" | "ai";
 
-export const VIEW_KEYS: ViewKey[] = ["all", "summary", "performance", "behavior", "streaks", "pairs", "fees", "capital"];
+export const VIEW_KEYS: ViewKey[] = ["all", "summary", "performance", "behavior", "streaks", "pairs", "fees", "capital", "taxes"];
 
 export function ViewTabs({
   value,

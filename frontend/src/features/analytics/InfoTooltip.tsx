@@ -17,7 +17,7 @@ export function InfoTooltip({ text }: { text: string }) {
       </button>
       <span
         role="tooltip"
-        className="pointer-events-none absolute right-0 top-6 z-20 hidden w-60 rounded-md border border-border-strong bg-white p-2 text-xs font-normal leading-snug text-gray-600 shadow-lg group-hover:block group-focus-within:block dark:bg-surface-inset dark:text-gray-300"
+        className="pointer-events-none absolute right-0 top-6 z-20 hidden w-72 max-w-[80vw] rounded-md border border-border-strong bg-white p-2 text-xs font-normal leading-snug text-gray-600 shadow-lg group-hover:block group-focus-within:block dark:bg-surface-raised dark:text-gray-200"
       >
         {text}
       </span>

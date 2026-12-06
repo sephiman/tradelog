@@ -789,6 +789,7 @@
       "pairs": "Pairs",
       "fees": "Fees",
       "capital": "Capital",
+      "taxes": "Taxes",
       "open": "Open operations",
       "ai": "AI analysis"
     },
@@ -1108,5 +1109,39 @@
     "emailInvalid": "Enter a valid email address",
     "passwordTooShort": "Password must be at least 8 characters",
     "passwordConfirmationMismatch": "The two passwords do not match"
+  },
+  "taxes": {
+    "disclaimer": "Rough estimate, not tax advice. Uses the net PnL (after fees and funding) of this profile's closed trades, converted to EUR at each day's EUR/USD rate (USDT ≈ USD). Other income, wealth and profiles are not included. Check with an adviser or the Spanish / Dutch tax authority.",
+    "provisional": "provisional",
+    "spain": {
+      "title": "Spain — income tax, savings base",
+      "info": "Trading gains and losses (spot, futures, derivatives) are capital gains in the savings base. They net within the year; a net loss offsets gains of the next 4 years. State + general regional scale: 19% up to €6,000, 21% up to €50,000, 23% up to €200,000, 27% up to €300,000 and 30% above (from 2025). The 25% offset against investment income and the Basque/Navarre scales are not applied.",
+      "summary": "In Spain you pay on what you earn: each year's realized net profit, after offsetting losses from earlier years."
+    },
+    "nl": {
+      "title": "Netherlands — Box 3",
+      "info": "Box 3 taxes a deemed return (forfaitair rendement) on your wealth on 1 January (peildatum), above the tax-free allowance (heffingsvrij vermogen; doubled with a fiscal partner). Crypto counts as 'overige bezittingen'. Uses the capital recorded in the app on 1 January, or each exchange's latest earlier value.",
+      "summary": "In the Netherlands you only pay on the wealth you hold on 1 January, not on trading gains or losses during the year.",
+      "none": "The deemed-return Box 3 is only computed from 2022.",
+      "noCapital": "No capital recorded on 1 January",
+      "footnote": "Actual return = the year's realized net PnL in EUR, for reference only: if your actual return (unrealized included) is below the deemed one, you can declare the actual one (tegenbewijsregeling). Only this profile's exchange capital is counted; add bank accounts, other investments and debts for the real figure."
+    },
+    "col": {
+      "year": "Year",
+      "trades": "Trades",
+      "gains": "Gains",
+      "losses": "Losses",
+      "net": "Net",
+      "lossesApplied": "Losses offset",
+      "taxableBase": "Taxable base",
+      "tax": "Estimated tax",
+      "carryForward": "Losses carried",
+      "wealth": "Wealth 1 Jan",
+      "allowance": "Allowance",
+      "deemedPct": "Deemed return %",
+      "deemedReturn": "Deemed return",
+      "rate": "Rate",
+      "actualReturn": "Actual return"
+    }
   }
 }

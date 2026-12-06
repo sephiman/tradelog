@@ -27,6 +27,7 @@ import { CapitalEvolutionCard } from "./CapitalEvolutionCard";
 import { RunningBotsCard } from "./RunningBotsCard";
 import { OpenPositionsCard } from "./OpenPositionsCard";
 import { AiAnalysisView } from "./AiAnalysisView";
+import { TaxesView } from "./TaxesView";
 import type { ClosedPosition } from "@/api/analytics";
 
 const NO_RANGE: DateRange = { from: null, to: null };
@@ -118,6 +119,9 @@ export function AnalyticsPage() {
           <RunningBotsCard profileId={activeProfileId} exchange={filters.exchange} />
           <OpenPositionsCard profileId={activeProfileId} exchange={filters.exchange} />
         </div>
+      ) : view === "taxes" ? (
+        // Whole history per calendar year, so the dashboard filters do not apply.
+        <TaxesView profileId={activeProfileId} />
       ) : view === "capital" ? (
         <div className="space-y-6">
           {capital}
