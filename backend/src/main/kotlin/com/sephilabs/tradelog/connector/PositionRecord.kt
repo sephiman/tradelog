@@ -74,6 +74,8 @@ data class ExchangeCredentials(
 data class SyncCursor(
     val lastClosedAt: Instant? = null,
     val lastExternalId: String? = null,
+    /** Extra watermarks, by name, for a source that reads more than one history (Pionex bots and manual futures). */
+    val streams: Map<String, Instant> = emptyMap(),
 )
 
 /** A batch pulled from an API connector plus the cursor to persist after a successful upsert. */

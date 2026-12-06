@@ -35,6 +35,8 @@ class PionexConnectorTest {
     private var wallet = "{}"
     private val seenTokens = mutableListOf<String?>()
     private var lastStatus: String? = null
+    private val futuresBody = mutableMapOf<String, String>()
+    private val futuresCalls = mutableListOf<Pair<String, Map<String, String>>>()
 
     @BeforeEach
     fun startVenue() {
@@ -46,7 +48,13 @@ class PionexConnectorTest {
             seenTokens += token
             respond(exchange, pages[token] ?: page(emptyList()))
         }
-        server.createContext(PionexConnector.PATH_WALLET) { exchange ->
+        // The manual-futures half of a sync: no futures trading unless a test sets some.
+        server.createContext("/uapi/") { exchange ->
+            signedQuery(exchange) ?: return@createContext respond(exchange, BAD_SIGNATURE)
+            futuresCalls += exchange.requestURI.path to signedQuery(exchange)!!
+            respond(exchange, futuresBody[exchange.requestURI.path] ?: """{"result":true,"data":{}}""")
+        }
+        server.createContext(PionexRestConnector.PATH_WALLET) { exchange ->
             signedQuery(exchange) ?: return@createContext respond(exchange, BAD_SIGNATURE)
             respond(exchange, wallet)
         }
@@ -65,7 +73,7 @@ class PionexConnectorTest {
         if (exchange.requestHeaders.getFirst("PIONEX-KEY") != "key" || "timestamp" !in query) return null
         val expected = ExchangeSign.hmacSha256Hex(
             "secret",
-            PionexConnector.signingString(exchange.requestMethod, exchange.requestURI.path, query),
+            PionexRestConnector.signingString(exchange.requestMethod, exchange.requestURI.path, query),
         )
         return query.takeIf { exchange.requestHeaders.getFirst("PIONEX-SIGNATURE") == expected }
     }
@@ -252,6 +260,61 @@ class PionexConnectorTest {
             .isInstanceOfSatisfying(AppException::class.java) { assertThat(it.code).isEqualTo("BALANCE_UNAVAILABLE") }
     }
 
+    private fun manualPosition(id: String, close: Long) =
+        """{"result":true,"data":{"positions":[{"positionId":"$id","symbol":"BTC_USDT_PERP","positionSide":"LONG",
+            "sizeLong":"1","amountLong":"60000","sizeShort":"1","amountShort":"60500","createTime":${close - 3_600_000},
+            "updateTime":$close}]}}"""
+
+    @Test
+    fun `one sync brings bots and manual futures, each on its own watermark`() {
+        pages[null] = page(listOf(bot("h1", "future_hedge_grid", "BTC.PERP", """ "totalRealizedProfit": "10" """)))
+        futuresBody[PionexFuturesConnector.PATH_HISTORY_POSITIONS] = manualPosition("m1", MANUAL_CLOSED)
+
+        val batch = connector().fetchClosedPositions(creds, SyncCursor(), backfillFrom = null)
+
+        assertThat(batch.records.map { it.externalId }).containsExactlyInAnyOrder("h1", "futures-m1")
+        assertThat(batch.records.single { it.externalId == "futures-m1" }.realizedPnl).isEqualByComparingTo("500")
+        assertThat(batch.nextCursor.lastClosedAt).isEqualTo(Instant.ofEpochMilli(CLOSED))
+        assertThat(batch.nextCursor.streams).containsEntry(PionexConnector.STREAM_FUTURES, Instant.ofEpochMilli(MANUAL_CLOSED))
+    }
+
+    @Test
+    fun `a recent bot watermark does not hide manual history never imported`() {
+        futuresBody[PionexFuturesConnector.PATH_HISTORY_POSITIONS] = manualPosition("old", MANUAL_CLOSED)
+
+        val batch = connector().fetchClosedPositions(creds, SyncCursor(lastClosedAt = Instant.ofEpochMilli(CLOSED)), backfillFrom = null)
+
+        assertThat(batch.records.map { it.externalId }).containsExactly("futures-old")
+        assertThat(futuresCalls.first { it.first == PionexFuturesConnector.PATH_HISTORY_POSITIONS }.second).doesNotContainKey("startTime")
+        assertThat(batch.nextCursor.lastClosedAt).isEqualTo(Instant.ofEpochMilli(CLOSED))
+    }
+
+    @Test
+    fun `manual futures resume from their own watermark and keep it when nothing new closed`() {
+        val mark = Instant.ofEpochMilli(MANUAL_CLOSED)
+        futuresBody[PionexFuturesConnector.PATH_HISTORY_POSITIONS] = manualPosition("seen", MANUAL_CLOSED)
+
+        val batch = connector().fetchClosedPositions(
+            creds, SyncCursor(streams = mapOf(PionexConnector.STREAM_FUTURES to mark)), backfillFrom = null,
+        )
+
+        assertThat(batch.records).isEmpty()
+        val start = futuresCalls.first { it.first == PionexFuturesConnector.PATH_HISTORY_POSITIONS }.second.getValue("startTime")
+        assertThat(Instant.ofEpochMilli(start.toLong())).isEqualTo(mark.minus(java.time.Duration.ofDays(30)))
+        assertThat(batch.nextCursor.streams).containsEntry(PionexConnector.STREAM_FUTURES, mark)
+    }
+
+    @Test
+    fun `reads open futures positions`() {
+        futuresBody[PionexFuturesConnector.PATH_POSITIONS] = """{"result":true,"data":{"positions":[{"symbol":"ETH_USDT_PERP",
+            "positionSide":"LONG","netSize":"2","avgPrice":"3000","unrealizedPnL":"40","leverage":"5"}]}}"""
+
+        val open = connector().fetchOpenPositions(creds).single()
+
+        assertThat(open.symbol).isEqualTo(Symbol("ETH", "USDT"))
+        assertThat(open.unrealizedPnl).isEqualByComparingTo("40")
+    }
+
     private fun page(bots: List<String>, next: String? = null): String =
         """{"result": true, "data": {"results": [${bots.joinToString(",")}],
             "nextPageToken": ${next?.let { "\"$it\"" } ?: "null"}}, "timestamp": 1}"""
@@ -264,6 +327,7 @@ class PionexConnectorTest {
     private companion object {
         const val OPENED = 1_760_000_000_000L
         const val CLOSED = 1_760_500_000_000L
+        const val MANUAL_CLOSED = 1_740_000_000_000L
         const val ISOLATED_BODY = """ "quoteInvestment": "100", "unlockQuoteAmount": "105" """
         const val BAD_SIGNATURE = """{"result": false, "code": "INVALID_SIGNATURE", "message": "Invalid signature"}"""
     }

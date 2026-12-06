@@ -237,7 +237,7 @@
       "MEXC_FUTURES": "Posiciones cerradas con PnL y apalancamiento. Nota: MEXC restringe el acceso a la API de futuros, así que una clave nueva puede ser rechazada — si la sincronización falla con un error de permisos, ese límite es la causa, no tu configuración.",
       "KUCOIN_FUTURES": "Los últimos 3 meses de posiciones cerradas, en ventanas de 7 días. PnL, comisiones y funding vienen directamente de KuCoin. Necesita la passphrase de API además de la clave y el secreto.",
       "TOOBIT": "Posiciones cerradas, hasta donde Toobit las conserve. PnL y comisiones vienen directamente de Toobit; el funding no se desglosa, porque su endpoint de historial no lo informa. Toda clave de API de Toobit caduca 90 días después de crearla, así que cuenta con reemplazarla.",
-      "PIONEX": "Tus bots de trading cerrados de Pionex — grid de futuros, grid de futuros con margen cruzado y grid spot — cada uno importado como una ejecución de grid con el beneficio, las comisiones y el funding de Pionex. Las operaciones manuales en Pionex no se importan. El saldo es toda tu cartera de Pionex valorada en USDT, incluido el dinero dentro de bots activos.",
+      "PIONEX": "Tus bots de trading cerrados de Pionex — grid de futuros, grid de futuros con margen cruzado y grid spot — cada uno importado como una ejecución de grid con el beneficio, las comisiones y el funding de Pionex. También se importan tus operaciones manuales en perpetuos USDT-M: Pionex no informa de su PnL, así que se calcula a partir de lo que cada posición compró y vendió, con las comisiones sumadas de sus ejecuciones y el funding de su historial. El saldo es toda tu cartera de Pionex valorada en USDT, incluido el dinero dentro de bots activos.",
       "COINBASE_FUTURES": "Posiciones perpetuas cerradas reconstruidas a partir de ejecuciones en la pasarela Deribit de Coinbase. Solo perpetuos con margen en USDC. Los desafíos SCA de dos factores de la UE pueden bloquear lecturas desatendidas en algunas cuentas.",
       "COINBASE_EU_FUTURES": "Posiciones cerradas reconstruidas a partir de ejecuciones en la API v3 REST de Coinbase Advanced Trade (futuros y productos perpetuos de la UE/CFM). Solo productos con margen en USDC/USD. Los desafíos SCA de dos factores de la UE pueden bloquear lecturas desatendidas.",
       "HYPERLIQUID": "Las últimas 10 000 ejecuciones, reconstruidas en posiciones cerradas. Hyperliquid se consulta solo con la dirección de wallet; no hace falta clave ni firma. Solo perpetuos con margen en USDC.",
@@ -443,10 +443,10 @@
             "Marca solo **Enable reading** y deja **Enable trading** desactivado.",
             "Copia la **API Key** y la **Secret Key** en los campos de arriba."
           ],
-          "permissions": "Solo lectura: **Enable reading** activado, **Enable trading** desactivado. tradelog solo lee tus bots cerrados y el saldo de tu cartera.",
+          "permissions": "Solo lectura: **Enable reading** activado, **Enable trading** desactivado. tradelog solo lee tus bots, tus posiciones de futuros con sus ejecuciones y funding, y el saldo de tu cartera.",
           "ip": "Opcional. Vincula la dirección de tu servidor si es fija; déjala vacía si tu IP es dinámica.",
           "secret": "La **Secret Key** se muestra una sola vez, al crearla — cópiala en el momento.",
-          "note": "Solo se importan los bots terminados, una ejecución de grid por bot. Un grid de futuros aislado no informa de su beneficio, así que el resultado se calcula como lo devuelto al cerrar más el beneficio retirado, menos la inversión — compara uno con la pantalla de Pionex tras la primera sincronización. Los grids neutrales se registran como largos, y su nota indica que son neutrales."
+          "note": "Solo se importan los bots terminados, una ejecución de grid por bot. Un grid de futuros aislado no informa de su beneficio, así que el resultado se calcula como lo devuelto al cerrar más el beneficio retirado, menos la inversión — compara uno con la pantalla de Pionex tras la primera sincronización. Los grids neutrales se registran como largos, y su nota indica que son neutrales. El PnL de los futuros manuales también se calcula (Pionex marca esa API como interna) — compara algunas operaciones con el historial de Pionex."
         },
         "COINBASE_FUTURES": {
           "steps": [

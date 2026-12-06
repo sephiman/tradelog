@@ -237,7 +237,7 @@
       "MEXC_FUTURES": "Closed positions with PnL and leverage. Note: MEXC restricts futures API access, so a new key may be rejected — if syncing fails with a permissions error, that limit is why, not your setup.",
       "KUCOIN_FUTURES": "The last 3 months of closed positions, pulled in 7-day windows. PnL, fees and funding come from KuCoin directly. Needs the API passphrase as well as key and secret.",
       "TOOBIT": "Closed positions, as far back as Toobit retains them. PnL and fees come from Toobit directly; funding is not itemised, since its history endpoint reports none. Every Toobit API key expires 90 days after creation, so plan on replacing it.",
-      "PIONEX": "Your closed Pionex trading bots — futures grid, cross-margin futures grid and spot grid — each imported as one grid run with Pionex's own profit, fees and funding. Hand-placed Pionex trades are not imported. The balance is your whole Pionex wallet valued in USDT, money inside running bots included.",
+      "PIONEX": "Your closed Pionex trading bots — futures grid, cross-margin futures grid and spot grid — each imported as one grid run with Pionex's own profit, fees and funding. Your hand-placed USDT-M perpetual trades are imported too: Pionex reports no PnL for them, so it is worked out from what each position bought and sold, with fees summed from its fills and funding from the funding history. The balance is your whole Pionex wallet valued in USDT, money inside running bots included.",
       "COINBASE_FUTURES": "Closed perpetual positions reconstructed from fills on Coinbase's Deribit-powered gateway. USDC-margined perpetuals only. EU SCA two-factor challenges can block unattended reads for some accounts.",
       "COINBASE_EU_FUTURES": "Closed positions reconstructed from fills on Coinbase Advanced Trade v3 REST (EU / CFM futures and perpetual-style products). USDC/USD-margined products only. EU SCA two-factor challenges can block unattended reads.",
       "HYPERLIQUID": "The last 10,000 fills, reconstructed into closed positions. Hyperliquid is queried by wallet address alone — no API key or signature. USDC-margined perpetuals only.",
@@ -443,10 +443,10 @@
             "Tick **Enable reading** only and leave **Enable trading** off.",
             "Copy the **API Key** and **Secret Key** into the fields above."
           ],
-          "permissions": "Read only: **Enable reading** on, **Enable trading** off. tradelog only reads your closed bots and your wallet balance.",
+          "permissions": "Read only: **Enable reading** on, **Enable trading** off. tradelog only reads your bots, your futures positions with their fills and funding, and your wallet balance.",
           "ip": "Optional. Bind your server's address if it is fixed; leave it empty when your self-hosted IP is dynamic.",
           "secret": "The **Secret Key** is shown once, at creation — copy it immediately.",
-          "note": "Only finished bots are imported, one grid run per bot. An isolated futures grid reports no profit figure, so its result is worked out as the amount returned at close plus profit withdrawn, minus the investment — compare one against Pionex's own screen after the first sync. Neutral grids are recorded as long, and their note says neutral."
+          "note": "Only finished bots are imported, one grid run per bot. An isolated futures grid reports no profit figure, so its result is worked out as the amount returned at close plus profit withdrawn, minus the investment — compare one against Pionex's own screen after the first sync. Neutral grids are recorded as long, and their note says neutral. Manual futures PnL is calculated too (Pionex labels that API internal) — check a few trades against Pionex's own history."
         },
         "COINBASE_FUTURES": {
           "steps": [

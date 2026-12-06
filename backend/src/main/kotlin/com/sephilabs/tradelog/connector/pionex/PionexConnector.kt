@@ -3,7 +3,6 @@ package com.sephilabs.tradelog.connector.pionex
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.sephilabs.tradelog.common.errors.AppException
 import com.sephilabs.tradelog.config.AppProperties
 import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
@@ -12,50 +11,40 @@ import com.sephilabs.tradelog.position.PositionSide
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.time.Instant
-import java.util.SortedMap
 
 /**
- * Pionex closed trading bots, each imported as one grid run. Hand-placed Pionex trades are not
- * read: its closed-position endpoint carries no PnL or fees.
+ * Pionex closed trading bots, each imported as one grid run, plus hand-placed futures read by
+ * [PionexFuturesConnector]. Each history keeps its own watermark, so neither hides the other.
  */
 @Component
 class PionexConnector(
     props: AppProperties,
     mapper: ObjectMapper,
-) : ClosedPositionConnector(props.connectors.pionex, mapper, props), BalanceConnector, RunningBotConnector {
+) : PionexRestConnector(props, mapper), RunningBotConnector, OpenPositionConnector {
 
     override val kind = SourceKind.PIONEX
+
+    private val futures = PionexFuturesConnector(props, mapper)
+
+    /** Bots on the cursor's own watermark, manual futures on the `futures` stream. */
+    override fun fetchClosedPositions(
+        credentials: ExchangeCredentials,
+        cursor: SyncCursor,
+        backfillFrom: Instant?,
+    ): SyncBatch {
+        val bots = super.fetchClosedPositions(credentials, cursor, backfillFrom)
+        val manual = futures.fetchClosedPositions(credentials, SyncCursor(lastClosedAt = cursor.streams[STREAM_FUTURES]), backfillFrom)
+        val streams = manual.nextCursor.lastClosedAt?.let { cursor.streams + (STREAM_FUTURES to it) } ?: cursor.streams
+        return SyncBatch(bots.records + manual.records, bots.nextCursor.copy(streams = streams))
+    }
+
+    override fun fetchOpenPositions(credentials: ExchangeCredentials): List<OpenPositionRecord> =
+        futures.fetchOpenPositions(credentials)
 
     /** Bot payloads name perpetual bases `BTC.PERP`; the contract suffix is not part of the pair. */
     override fun normalizeSymbol(raw: String): Symbol {
         val pair = Symbols.split(raw)
         return Symbol(pair.base.removeSuffix(PERP_SUFFIX), pair.quote.removeSuffix(PERP_SUFFIX))
-    }
-
-    // 10 requests per second per account, shared by every private endpoint.
-    override val pacingMs = 150L
-    override val rateLimitCodes = setOf("RATE_LIMIT", "TOO_MANY_REQUESTS")
-    override val authCodes = setOf("APIKEY_LOST", "SIGNATURE_LOST", "INVALID_APIKEY", "INVALID_SIGNATURE", "APIKEY_EXPIRED")
-    override val permissionCodes = setOf("PERMISSION_DENIED", "IP_NOT_WHITELISTED")
-
-    override fun authorize(
-        creds: ExchangeCredentials,
-        method: String,
-        path: String,
-        query: SortedMap<String, String>,
-    ): Auth {
-        query["timestamp"] = Instant.now().toEpochMilli().toString()
-        return Auth(
-            headers = mapOf(
-                "PIONEX-KEY" to creds.apiKey,
-                "PIONEX-SIGNATURE" to ExchangeSign.hmacSha256Hex(creds.apiSecret, signingString(method, path, query)),
-            ),
-        )
-    }
-
-    override fun checkEnvelope(root: JsonNode, path: String) {
-        if (root.path("result").asBoolean(true)) return
-        failEnvelope(path, root.text(FIELD_CODE) ?: "UNKNOWN", root.path("message").asText(""))
     }
 
     /** The finished-bot list has no time filter, so every page is read; the base class drops the already-held ones. */
@@ -223,18 +212,6 @@ class PionexConnector(
         )
     }
 
-    /** All of the account's Pionex holdings valued in USDT: bot account (where bots run) plus futures account. */
-    override fun fetchBalance(credentials: ExchangeCredentials): BigDecimal =
-        parseBalance(getJson(credentials, PATH_WALLET))
-
-    internal fun parseBalance(root: JsonNode): BigDecimal {
-        val data = root.path("data")
-        data.dec(FIELD_TOTAL_USDT)?.let { return it }
-        val parts = listOfNotNull(data.path("botAccount").dec(FIELD_TOTAL_USDT), data.path("traderAccount").dec(FIELD_TOTAL_USDT))
-        if (parts.isEmpty()) throw AppException.badRequest("BALANCE_UNAVAILABLE", detail = "$venue wallet reports no USDT total")
-        return parts.fold(BigDecimal.ZERO, BigDecimal::add)
-    }
-
     private enum class GridKind(val type: String, val label: String, val botType: BotType) {
         FUTURES("futures_grid", "futures grid", BotType.FUTURES_GRID),
         HEDGE("future_hedge_grid", "cross-margin futures grid", BotType.CROSS_FUTURES_GRID),
@@ -256,13 +233,9 @@ class PionexConnector(
     )
 
     internal companion object {
-        /** Pionex signs `METHOD` + path + `?` + the sorted, unencoded query (timestamp included); GETs have no body. */
-        fun signingString(method: String, path: String, query: Map<String, String>): String =
-            method + path + "?" + query.entries.joinToString("&") { "${it.key}=${it.value}" }
-
         const val PATH_BOTS = "/api/v1/bot/orders"
-        const val PATH_WALLET = "/api/v1/wallet/balancesFull"
         const val MAX_PAGES = 100
+        const val STREAM_FUTURES = "futures"
         const val STATUS_FINISHED = "finished"
         const val STATUS_RUNNING = "running"
         const val PERP_SUFFIX = ".PERP"
@@ -273,7 +246,6 @@ class PionexConnector(
         val NEVER_RAN = setOf("create_failed", "not_enough_balance_when_lock")
 
         val ROW_RESULTS = listOf("results")
-        val FIELD_CODE = listOf("code")
         val FIELD_NEXT_PAGE = listOf("nextPageToken")
         val FIELD_TYPE = listOf("buOrderType")
         val FIELD_BOT_ID = listOf("buOrderId")
@@ -299,7 +271,6 @@ class PionexConnector(
         val FIELD_FEE_IN_QUOTE = listOf("totalFeeInQuote")
         val FIELD_FEE_IN_BASE = listOf("totalFeeInBase")
         val FIELD_AVERAGE_COST = listOf("averageCost")
-        val FIELD_TOTAL_USDT = listOf("totalInUsdt")
         val FIELD_BOT_NAME = listOf("customizeName", "botName")
         val FIELD_RUNNING_PROFIT = listOf("totalRealizedProfit", "realizedProfit")
         val FIELD_GRID_PROFIT = listOf("gridProfit")

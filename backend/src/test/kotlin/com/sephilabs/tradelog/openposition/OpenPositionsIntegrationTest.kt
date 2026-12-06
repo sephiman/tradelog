@@ -103,7 +103,7 @@ class OpenPositionsIntegrationTest : AuthHttpTestBase() {
     fun `reports no sources when no venue can report open positions`() {
         val session = sessionOf(register(newEmail("open-none")))
         val profileId = createProfile(session)
-        connect(session, profileId, "PIONEX", "Pionex bots")
+        connect(session, profileId, "KRAKEN_SPOT", "Kraken spot")
 
         mockMvc.perform(get("/api/profiles/$profileId/open-positions").cookie(session))
             .andExpect(status().isOk)

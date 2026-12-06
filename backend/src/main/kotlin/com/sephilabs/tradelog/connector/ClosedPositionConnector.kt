@@ -24,7 +24,7 @@ abstract class ClosedPositionConnector(
     /** Map one row to a canonical position, or say why it could not be mapped. */
     protected abstract fun mapPosition(row: JsonNode): Mapped<PositionRecord>
 
-    final override fun fetchClosedPositions(
+    override fun fetchClosedPositions(
         credentials: ExchangeCredentials,
         cursor: SyncCursor,
         backfillFrom: Instant?,
