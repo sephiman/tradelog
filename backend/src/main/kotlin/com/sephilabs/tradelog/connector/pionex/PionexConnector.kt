@@ -95,7 +95,7 @@ class PionexConnector(
                 leverage = result.leverage,
                 investment = result.investment,
                 raw = row.toString(),
-                note = noteOf(gridKind, trend, reason),
+                note = noteOf(gridKind, trend, reason, result.volumeEstimated),
             ),
         )
     }
@@ -128,32 +128,49 @@ class PionexConnector(
         )
     }
 
-    /** Fees charged in the base coin are valued at the bot's average cost, so the whole cost is in quote. */
+    /** Pionex zeroes `realizedProfit` on close, so the result is what came back (base at the close price) less what went in. */
     private fun spotResult(data: JsonNode): GridResult? {
-        val net = data.dec(FIELD_SPOT_REALIZED) ?: return null
+        val returnedQuote = data.dec(FIELD_UNLOCK_QUOTE) ?: data.dec(FIELD_UNLOCK_USDT) ?: data.dec(FIELD_QUOTE_TOTAL_AMOUNT) ?: return null
+        val invested = data.dec(FIELD_SPOT_INVESTMENT) ?: return null
+        val closePrice = data.dec(FIELD_CLOSED_PRICE) ?: BigDecimal.ZERO
+        val leftoverBase = data.dec(FIELD_BASE_TOTAL_AMOUNT) ?: BigDecimal.ZERO
+        val withdrawn = data.dec(FIELD_PROFIT_WITHDRAWN) ?: BigDecimal.ZERO
         val baseFee = (data.dec(FIELD_FEE_IN_BASE) ?: BigDecimal.ZERO).abs()
-        val baseFeeInQuote = data.dec(FIELD_AVERAGE_COST)?.let { baseFee * it } ?: BigDecimal.ZERO
+        val quoteFees = listOf(FIELD_CLOSED_FEE, FIELD_FEE_IN_QUOTE).sumOf { (data.dec(it) ?: BigDecimal.ZERO).abs() }
+        val volume = estimatedSpotVolume(data, closePrice)
         return GridResult(
-            net = net,
-            fees = (data.dec(FIELD_FEE_IN_QUOTE) ?: BigDecimal.ZERO).abs() + baseFeeInQuote,
+            net = returnedQuote + leftoverBase * closePrice + withdrawn - invested,
+            fees = quoteFees + baseFee * closePrice,
             funding = BigDecimal.ZERO,
-            volume = null,
+            volume = volume,
             leverage = null,
-            investment = data.dec(FIELD_QUOTE_INVESTMENT),
+            investment = invested,
+            volumeEstimated = volume != null,
         )
+    }
+
+    /** Pionex reports no spot volume: each round is a buy and a sale of `perVolume`, valued at the grid's average level. */
+    private fun estimatedSpotVolume(data: JsonNode, closePrice: BigDecimal): BigDecimal? {
+        val rounds = data.dec(FIELD_PAIRED_COUNT) ?: return null
+        val perOrder = data.dec(FIELD_PER_VOLUME) ?: return null
+        val levelPrice = data.dec(FIELD_GRID_AVERAGE_PRICE) ?: return null
+        val openingBuy = data.dec(FIELD_OPEN_QUOTE_AMOUNT) ?: BigDecimal.ZERO
+        val closingSale = (data.dec(FIELD_BASE_SOLD) ?: BigDecimal.ZERO) * closePrice + (data.dec(FIELD_QUOTE_SOLD) ?: BigDecimal.ZERO)
+        return rounds * BigDecimal.TWO * perOrder * levelPrice + openingBuy + closingSale
     }
 
     /** Pionex reports funding paid as a negative number; tradelog stores a cost as positive. */
     private fun fundingCost(pionex: BigDecimal?): BigDecimal = pionex?.negate() ?: BigDecimal.ZERO
 
-    private fun noteOf(kind: GridKind, trend: String?, reason: String?): String {
+    private fun noteOf(kind: GridKind, trend: String?, reason: String?, volumeEstimated: Boolean): String {
         val direction = when {
             kind == GridKind.HEDGE -> "long + short"
             trend == TREND_NEUTRAL -> "neutral"
             else -> null
         }
         val head = "Pionex ${kind.label}" + (direction?.let { " ($it)" } ?: "")
-        return reason?.let { "$head, closed by ${it.replace('_', ' ')}" } ?: head
+        val closed = reason?.let { "$head, closed by ${it.replace('_', ' ')}" } ?: head
+        return if (volumeEstimated) "$closed; volume estimated from grid rounds" else closed
     }
 
     override fun fetchRunningBots(credentials: ExchangeCredentials): List<RunningBotRecord> {
@@ -230,6 +247,7 @@ class PionexConnector(
         val volume: BigDecimal?,
         val leverage: BigDecimal?,
         val investment: BigDecimal?,
+        val volumeEstimated: Boolean = false,
     )
 
     internal companion object {
@@ -267,10 +285,19 @@ class PionexConnector(
         val FIELD_TOTAL_FEE = listOf("totalFee")
         val FIELD_TOTAL_FUNDING = listOf("totalFundingFee")
         val FIELD_TOTAL_VOLUME = listOf("totalVolume")
-        val FIELD_SPOT_REALIZED = listOf("realizedProfit")
         val FIELD_FEE_IN_QUOTE = listOf("totalFeeInQuote")
         val FIELD_FEE_IN_BASE = listOf("totalFeeInBase")
-        val FIELD_AVERAGE_COST = listOf("averageCost")
+        val FIELD_SPOT_INVESTMENT = listOf("quoteTotalInvestment", "quoteInvestment")
+        val FIELD_QUOTE_TOTAL_AMOUNT = listOf("quoteTotalAmount")
+        val FIELD_BASE_TOTAL_AMOUNT = listOf("baseTotalAmount")
+        val FIELD_CLOSED_PRICE = listOf("closedPrice", "baseSellPrice")
+        val FIELD_CLOSED_FEE = listOf("closedFee")
+        val FIELD_PAIRED_COUNT = listOf("exchangeOrderPairedCount")
+        val FIELD_PER_VOLUME = listOf("perVolume")
+        val FIELD_GRID_AVERAGE_PRICE = listOf("gridAverageOpenPrice")
+        val FIELD_OPEN_QUOTE_AMOUNT = listOf("openQuoteAmount")
+        val FIELD_BASE_SOLD = listOf("baseAmountSell")
+        val FIELD_QUOTE_SOLD = listOf("quoteAmountSell")
         val FIELD_BOT_NAME = listOf("customizeName", "botName")
         val FIELD_RUNNING_PROFIT = listOf("totalRealizedProfit", "realizedProfit")
         val FIELD_GRID_PROFIT = listOf("gridProfit")

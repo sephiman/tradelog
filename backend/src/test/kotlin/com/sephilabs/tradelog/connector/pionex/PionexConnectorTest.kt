@@ -153,18 +153,55 @@ class PionexConnectorTest {
     }
 
     @Test
-    fun `values a spot grid's base-coin fees at its average cost`() {
+    fun `derives a closed spot grid's profit from what came back, since Pionex zeroes its realized profit on close`() {
+        // Trimmed from a real cancelled BTC/USDT spot grid that Pionex shows as +3.39 on 105.52 invested.
         pages[null] = page(listOf(bot("s1", "spot_grid", "BTC", """
-            "trend": "long", "quoteInvestment": "300", "realizedProfit": "12", "totalFeeInQuote": "0.4",
-            "totalFeeInBase": "0.00001", "averageCost": "60000"
+            "trend": "long", "quoteInvestment": "105.0895061", "quoteTotalInvestment": "105.52",
+            "realizedProfit": "0", "gridProfit": "2.0579290716075", "unlockUsdtAmount": "108.8555679833145",
+            "quoteTotalAmount": "108.8555679833145", "baseTotalAmount": "0.00000076615", "closedPrice": "47551.81",
+            "closedFee": "0.02035217468", "totalFeeInQuote": "0", "totalFeeInBase": "0",
+            "averageCost": "-4353674.846067349735691444234", "profitWithdrawn": "0", "reasonBy": "user_cancel"
+        """)))
+
+        val run = sync().single()
+
+        // 108.8556 USDT back + 0.00000076615 BTC dust × 47551.81 − 105.52 invested
+        assertThat(net(run)).isEqualByComparingTo("3.371999802546")
+        assertThat(run.fees).isEqualByComparingTo("0.02035217468")
+        assertThat(run.realizedPnl.setScale(2, java.math.RoundingMode.HALF_UP)).isEqualByComparingTo("3.39")
+        assertThat(run.funding).isEqualByComparingTo("0")
+        assertThat(run.investment).isEqualByComparingTo("105.52")
+    }
+
+    @Test
+    fun `estimates a closed spot grid's volume from its rounds, opening buy and closing sale and says so`() {
+        pages[null] = page(listOf(bot("s3", "spot_grid", "BTC", """
+            "trend": "long", "quoteTotalInvestment": "105.52", "unlockUsdtAmount": "108.8555679833145",
+            "closedPrice": "47551.81", "exchangeOrderPairedCount": 138, "perVolume": "0.000061",
+            "gridAverageOpenPrice": "49244.435", "openQuoteAmount": "53.42848602", "baseAmountSell": "0.000856",
+            "quoteAmountSell": "0", "reasonBy": "user_cancel"
+        """)))
+
+        val run = sync().single()
+
+        // 138 rounds × 2 orders × 0.000061 BTC × 49244.435 + 53.43 opening buy + 0.000856 BTC × 47551.81 closing sale
+        assertThat(run.volume).isEqualByComparingTo("923.21214304")
+        assertThat(run.note).isEqualTo("Pionex spot grid, closed by user cancel; volume estimated from grid rounds")
+    }
+
+    @Test
+    fun `values a spot grid's base-coin fees at its close price`() {
+        pages[null] = page(listOf(bot("s2", "spot_grid", "BTC", """
+            "trend": "long", "quoteTotalInvestment": "300", "unlockQuoteAmount": "312", "closedPrice": "60000",
+            "totalFeeInQuote": "0.4", "totalFeeInBase": "0.00001", "closedFee": "0.1"
         """)))
 
         val run = sync().single()
 
         assertThat(net(run)).isEqualByComparingTo("12")
-        assertThat(run.fees).isEqualByComparingTo("1.0") // 0.4 + 0.00001 × 60000
-        assertThat(run.funding).isEqualByComparingTo("0")
-        assertThat(run.investment).isEqualByComparingTo("300")
+        assertThat(run.fees).isEqualByComparingTo("1.1") // 0.1 closing + 0.4 + 0.00001 × 60000
+        assertThat(run.volume).isNull()
+        assertThat(run.note).isEqualTo("Pionex spot grid")
     }
 
     @Test

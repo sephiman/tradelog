@@ -51,7 +51,7 @@ anyone running a modified version as a network service must publish the source.
     **Hyperliquid** (address-only, USDC perpetuals), **Aster** (V1 HMAC or V3 Pro API Agent signing),
     **Lighter** (read-only token).
   - **Bot venues** — **Pionex**: each finished trading bot (futures grid, cross-margin futures grid,
-    spot grid) becomes one grid run with Pionex's own profit, fees and funding. The same source also
+    spot grid) becomes one grid run with Pionex's profit, fees and funding. The same source also
     imports hand-placed USDT-M perpetuals, with PnL derived (see the Pionex notes below).
   - **Quantfury** — parses the exported **PDF**; no public API.
   - **Journal CSV** — manual import in tradelog's canonical format, for hand-kept journals or dead
@@ -208,9 +208,13 @@ cursor.
   closing fees, so the gross is backed out. Its history endpoint itemises no funding, so none is recorded.
 - **Pionex** is read through its Bot API (`/api/v1/bot/orders?status=finished`), not its trade history:
   hand-placed futures come from its futures API instead (next point).
-  Cross-margin futures grids and spot grids report their profit, fees and funding directly. An
-  **isolated futures grid** reports no profit figure, so its result is derived as the amount returned at
-  close plus profit withdrawn, minus investment and extra margin. Neutral grids are stored as LONG with
+  Cross-margin futures grids report their profit, fees and funding directly. An **isolated futures
+  grid** reports no profit figure, so its result is derived as the amount returned at close plus profit
+  withdrawn, minus investment and extra margin. A **spot grid** has its `realizedProfit` zeroed once
+  closed, so its result is derived as the quote returned plus leftover base at the close price, plus
+  profit withdrawn, minus total investment; the closing fee is recorded as a fee. Pionex reports no
+  spot volume, so it is estimated as rounds × 2 × order size × the grid's average level price, plus
+  the opening buy and closing sale, and the note says the volume is estimated. Neutral grids are stored as LONG with
   a note saying so; copy-trading bots and bots that failed before trading are skipped.
 - **Pionex hand-placed futures** come from Pionex's futures API (`/uapi/v1`), which its docs label
   internal. Closed positions (`account/historyPositions`) carry cumulative long cost and short proceeds
@@ -380,7 +384,7 @@ History coverage differs **per source** — it's a limit of each platform, not o
 | **Gate.io** | As far as Gate retains | Closed positions, already flat-to-flat, with PnL pre-split into trading result / funding / fees |
 | **MEXC** | As far as MEXC retains | Closed positions with PnL and fees. **MEXC restricts futures API access**, so a new key may simply be refused |
 | **KuCoin Futures** | **Last 3 months** (7 per request) | Closed positions. Quantity is *derived* from the PnL and prices — this endpoint reports no size |
-| **Pionex** | Every finished bot Pionex lists | Closed trading bots only (futures grid, cross-margin futures grid, spot grid), one grid run each, plus hand-placed USDT-M perpetuals with derived PnL (proceeds − cost; fees from fills, funding from funding history). Isolated futures grid PnL is derived (returned + withdrawn − invested) — check one against Pionex's screen |
+| **Pionex** | Every finished bot Pionex lists | Closed trading bots only (futures grid, cross-margin futures grid, spot grid), one grid run each, plus hand-placed USDT-M perpetuals with derived PnL (proceeds − cost; fees from fills, funding from funding history). Isolated futures and spot grid PnL is derived (returned + withdrawn − invested) — check one against Pionex's screen |
 | **Toobit** | As far as Toobit retains | Closed positions, sized in contracts and scaled by the contract multiplier. PnL and fees from Toobit; funding is not itemised. Every API key **expires 90 days** after creation |
 | **Kraken Futures** | As far as Kraken retains | Its own platform and auth. Linear perpetuals (`PF_`) only. **Fees are not imported** — Kraken states its API fee values no longer reflect what was charged |
 | **Kraken** (spot) | Effectively all of it | A different account and balance from Kraken Futures. Positions are rebuilt from trade history, so a holding never fully sold does not appear until it is closed. Real fees; no funding; PnL in the pair's quote currency (often USD/EUR, never converted) |
