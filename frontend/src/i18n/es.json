@@ -998,7 +998,7 @@
       "roi": "ROI",
       "roiInfo": "PnL neto de las operaciones del periodo — contadas desde tu último ajuste de capital (el corte duro) — dividido por tu capital en el primer día del periodo (la instantánea o el ajuste de ese día). En blanco si no existe instantánea ni ajuste en o antes del inicio del periodo. Sigue los filtros de Periodo y Exchange pero NO el de Origen: el capital no se etiqueta por origen.",
       "volume": "Volumen",
-      "volumeInfo": "Nocional total negociado en el conjunto, contando ambas patas: cantidad × (precio de entrada + precio de salida), sumado sobre todas las operaciones. Una ejecución de bot de grillas aporta el volumen registrado en ella, y nada si no se registró ninguno.",
+      "volumeInfo": "Nocional total negociado en el periodo, contando ambas patas y fechado cuando se negoció: cantidad × precio de entrada cuenta el día en que se abrió la operación, cantidad × precio de salida el día en que se cerró. Una ejecución de bot de grillas reparte el volumen registrado en ella a partes iguales entre los días que estuvo activa, primero y último incluidos, y no aporta nada si no se registró ninguno.",
       "winRate": "Tasa de acierto",
       "winRateInfo": "Porcentaje de operaciones con resultado positivo. Las operaciones en cero se excluyen.",
       "avgWin": "Ganancia media",

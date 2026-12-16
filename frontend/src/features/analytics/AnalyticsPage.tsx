@@ -197,7 +197,7 @@ function Dashboard({
   if (view === "summary") {
     return (
       <div className="space-y-6">
-        <StatisticsCard rows={rows} profileId={profileId} range={range} exchange={exchange} />
+        <StatisticsCard rows={rows} navRows={navRows} timeZone={timeZone} profileId={profileId} range={range} exchange={exchange} />
         <CumulativeProfitCard rows={rows} />
       </div>
     );
@@ -264,7 +264,7 @@ function Dashboard({
   return (
     <div className="space-y-6">
       {/* 1. Summary */}
-      <StatisticsCard rows={rows} profileId={profileId} range={range} exchange={exchange} />
+      <StatisticsCard rows={rows} navRows={navRows} timeZone={timeZone} profileId={profileId} range={range} exchange={exchange} />
       <CumulativeProfitCard rows={rows} />
 
       {/* 2. Performance */}

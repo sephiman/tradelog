@@ -998,7 +998,7 @@
       "roi": "ROI",
       "roiInfo": "Net PnL of the period's trades — counted from your most recent capital adjustment (the hard cut) — divided by your capital at the first day of the period (that day's snapshot or adjustment). Blank when no snapshot or adjustment exists at or before the period start. Follows the Period and Exchange filters but NOT Origen: capital isn't tagged by origen.",
       "volume": "Volume",
-      "volumeInfo": "Total notional traded across the set, counting both legs: quantity × (entry price + exit price), summed over every trade. A grid-bot run contributes the volume recorded on it, and nothing at all when none was.",
+      "volumeInfo": "Total notional traded in the period, counting both legs and dated when it was traded: quantity × entry price counts on the day the trade opened, quantity × exit price on the day it closed. A grid-bot run spreads the volume recorded on it evenly over the days it ran, first and last included, and adds nothing at all when none was recorded.",
       "winRate": "Win rate",
       "winRateInfo": "Share of trades with a positive result. Break-even trades (0) are excluded.",
       "avgWin": "Average win",

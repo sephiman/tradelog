@@ -14,6 +14,7 @@ import {
   streaks,
   styleOf,
   traderStyle,
+  volumeInRange,
   winRateByHour,
   zonedParts,
   DAY_MAX_MS,
@@ -101,6 +102,66 @@ describe("computeStats", () => {
       net(0, { qty: null, entryPrice: null, exitPrice: null }), // a grid run with no volume entered
     ]);
     expect(s.volume.toNumber()).toBe(26000);
+  });
+});
+
+describe("volumeInRange", () => {
+  const december = { from: new Date("2026-12-01T00:00:00Z"), to: new Date("2026-12-31T23:59:59.999Z") };
+  const trade = (openedAt: string, closedAt: string) =>
+    pos({ kind: "TRADE", openedAt, closedAt, qty: "2", entryPrice: "1000", exitPrice: "1100" });
+  const grid = (openedAt: string, closedAt: string, volume: string | null) =>
+    pos({ kind: "GRID_BOT", openedAt, closedAt, qty: null, entryPrice: null, exitPrice: null, volume });
+
+  it("counts only the closing leg of a trade opened before the period", () => {
+    const rows = [trade("2026-11-20T10:00:00Z", "2026-12-05T10:00:00Z")];
+    expect(volumeInRange(rows, december, "UTC").toNumber()).toBe(2200);
+  });
+
+  it("counts only the opening leg of a trade closed after the period", () => {
+    const rows = [trade("2026-12-20T10:00:00Z", "2027-01-05T10:00:00Z")];
+    expect(volumeInRange(rows, december, "UTC").toNumber()).toBe(2000);
+  });
+
+  it("counts both legs of a trade opened and closed inside the period", () => {
+    const rows = [trade("2026-12-02T10:00:00Z", "2026-12-03T10:00:00Z")];
+    expect(volumeInRange(rows, december, "UTC").toNumber()).toBe(4200);
+  });
+
+  it("splits a recorded trade volume by leg price, evenly when the legs are unknown", () => {
+    const rows = [
+      pos({ kind: "TRADE", openedAt: "2026-11-20T10:00:00Z", closedAt: "2026-12-05T10:00:00Z", qty: "1", entryPrice: "100", exitPrice: "300", volume: "800" }),
+      pos({ kind: "TRADE", openedAt: "2026-11-20T10:00:00Z", closedAt: "2026-12-05T10:00:00Z", qty: null, entryPrice: null, exitPrice: null, volume: "500" }),
+    ];
+    expect(volumeInRange(rows, december, "UTC").toNumber()).toBe(600 + 250);
+  });
+
+  it("prorates a grid run over the whole days it ran, both ends included", () => {
+    // 29 Nov – 8 Dec is 10 calendar days, 8 of them in December.
+    const rows = [grid("2026-11-29T18:00:00Z", "2026-12-08T03:00:00Z", "1000")];
+    expect(volumeInRange(rows, december, "UTC").toNumber()).toBe(800);
+  });
+
+  it("gives a grid run that closes after the period its days inside it", () => {
+    // 30 Dec – 2 Jan is 4 calendar days, 2 of them in December.
+    const rows = [grid("2026-12-30T12:00:00Z", "2027-01-02T12:00:00Z", "1000")];
+    expect(volumeInRange(rows, december, "UTC").toNumber()).toBe(500);
+  });
+
+  it("buckets grid days in the given time zone", () => {
+    // 23:30Z on 30 Nov is already 1 Dec in Madrid, so the whole run falls in a Madrid December.
+    const madridDecember = { from: new Date("2026-11-30T23:00:00Z"), to: new Date("2026-12-31T22:59:59.999Z") };
+    const rows = [grid("2026-11-30T23:30:00Z", "2026-12-02T10:00:00Z", "900")];
+    expect(volumeInRange(rows, madridDecember, "Europe/Madrid").toNumber()).toBe(900);
+    expect(volumeInRange(rows, december, "UTC").toNumber()).toBe(600);
+  });
+
+  it("returns the whole volume for an open-ended range and skips runs with none recorded", () => {
+    const rows = [
+      trade("2026-11-20T10:00:00Z", "2026-12-05T10:00:00Z"),
+      grid("2026-11-29T18:00:00Z", "2026-12-08T03:00:00Z", "1000"),
+      grid("2026-11-29T18:00:00Z", "2026-12-08T03:00:00Z", null),
+    ];
+    expect(volumeInRange(rows, { from: null, to: null }, "UTC").toNumber()).toBe(5200);
   });
 });
 

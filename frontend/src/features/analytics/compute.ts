@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 import { getDaysInMonth } from "date-fns";
 import { toDecimal } from "@/lib/format";
 import type { ClosedPosition } from "@/api/analytics";
+import type { DateRange } from "./useAnalyticsFilters";
 
 /**
  * Pure metric computations for the analytics dashboard. No React / recharts here so everything is
@@ -18,7 +19,9 @@ import type { ClosedPosition } from "@/api/analytics";
 
 export const SCALPER_MAX_MS = 15 * 60 * 1000;
 export const DAY_MAX_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const ZERO = new Decimal(0);
+const HALF = new Decimal(0.5);
 
 /** Net result of a trade — the backend's authoritative bottom line. */
 export function netOf(p: ClosedPosition): Decimal {
@@ -100,7 +103,7 @@ export interface Stats {
   wins: number;
   losses: number;
   totalPnl: Decimal;
-  volume: Decimal; // total notional traded, both legs; a position with none is left out
+  volume: Decimal; // notional of the set's own trades, both legs; see volumeInRange for a period's volume
   winRate: number | null; // fraction 0–1 over decided trades
   lossRate: number | null;
   avgWin: Decimal | null;
@@ -145,6 +148,60 @@ export function computeStats(rows: ClosedPosition[]): Stats {
     largestWin: wins.length > 0 ? wins.reduce((a, n) => Decimal.max(a, n)) : null,
     largestLoss: losses.length > 0 ? losses.reduce((a, n) => Decimal.min(a, n)) : null,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Volume by period
+// ---------------------------------------------------------------------------
+
+/** Calendar day of an instant in `tz`, as a day count comparable across months and years. */
+function dayIndex(iso: string, tz: string): number {
+  const z = zonedParts(iso, tz);
+  return Date.UTC(z.year, z.month - 1, z.day) / DAY_MS;
+}
+
+function isWithin(iso: string, range: DateRange): boolean {
+  const t = new Date(iso).getTime();
+  if (range.from !== null && t < range.from.getTime()) return false;
+  return range.to === null || t <= range.to.getTime();
+}
+
+/** Fraction of a trade's volume traded by its opening leg; an even split when the legs are unknown. */
+function entryShare(p: ClosedPosition): Decimal {
+  if (p.entryPrice === null || p.exitPrice === null) return HALF;
+  const entry = toDecimal(p.entryPrice);
+  const legs = entry.plus(toDecimal(p.exitPrice));
+  return legs.isZero() ? HALF : entry.div(legs);
+}
+
+/** Fraction of the calendar days a grid run touched, first and last included, that fall in the range. */
+function gridDaysShare(p: ClosedPosition, range: DateRange, tz: string): Decimal {
+  const first = dayIndex(p.openedAt, tz);
+  const last = Math.max(first, dayIndex(p.closedAt, tz));
+  const from = range.from === null ? first : Math.max(first, dayIndex(range.from.toISOString(), tz));
+  const to = range.to === null ? last : Math.min(last, dayIndex(range.to.toISOString(), tz));
+  if (to < from) return ZERO;
+  return new Decimal(to - from + 1).div(last - first + 1);
+}
+
+/**
+ * Volume dated when it was traded rather than when the position closed: a trade's opening leg counts
+ * at its open and its closing leg at its close; a grid run trades all along, so its volume is spread
+ * evenly over the calendar days it ran. `rows` must not be pre-filtered by date — a position closed
+ * after the range still traded inside it.
+ */
+export function volumeInRange(rows: ClosedPosition[], range: DateRange, tz: string): Decimal {
+  return sum(
+    rows.map((p) => {
+      const volume = volumeOf(p);
+      if (volume === null) return ZERO;
+      if (p.kind === "GRID_BOT") return volume.times(gridDaysShare(p, range, tz));
+      const entry = volume.times(entryShare(p));
+      const opening = isWithin(p.openedAt, range) ? entry : ZERO;
+      const closing = isWithin(p.closedAt, range) ? volume.minus(entry) : ZERO;
+      return opening.plus(closing);
+    }),
+  );
 }
 
 export interface EquityPoint {
