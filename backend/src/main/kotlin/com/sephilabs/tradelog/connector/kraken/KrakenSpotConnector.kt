@@ -9,6 +9,7 @@ import com.sephilabs.tradelog.connector.*
 import com.sephilabs.tradelog.datasource.SourceKind
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
+import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
@@ -77,7 +78,8 @@ class KrakenSpotConnector(
         // The nonce is part of the signed body, so it goes into the map the base class will send.
         val n = nonce.updateAndGet { previous -> maxOf(previous + 1, Instant.now().toEpochMilli()) }.toString()
         query["nonce"] = n
-        val postData = query.entries.joinToString("&") { "${it.key}=${it.value}" }
+        // Signed exactly as the form body is sent: a cursor may hold characters that get percent-encoded.
+        val postData = query.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, Charsets.UTF_8)}" }
         val secret = try {
             Base64.getDecoder().decode(creds.apiSecret.trim())
         } catch (e: IllegalArgumentException) {
@@ -107,28 +109,17 @@ class KrakenSpotConnector(
         failEnvelope(path, first, errors.joinToString("; ") { it.asText("") })
     }
 
-    /** POST-only, paged by `ofs`, and `result.trades` is an object keyed by trade id, not an array. */
+    /** POST-only, paged by cursor, and `result.trades` is an object keyed by trade id, not an array. */
     override fun fetchFills(creds: ExchangeCredentials, start: Instant, end: Instant): List<RawFill> {
-        val rows = mutableListOf<JsonNode>()
-        var offset = 0
-        var page = 0
-        while (page < MAX_PAGES) {
-            val root = postForm(
-                creds,
-                PATH_TRADES,
-                sortedMapOf(
-                    "start" to start.epochSecond.toString(),
-                    "end" to end.epochSecond.toString(),
-                    "ofs" to offset.toString(),
-                ),
+        val rows = pageThrough<String>(maxPages = MAX_PAGES) { cursor ->
+            val params = sortedMapOf(
+                "start" to start.epochSecond.toString(),
+                "end" to end.epochSecond.toString(),
+                "with_cursor" to "true",
             )
-            val batch = root.objectValues(ROW_PATHS)
-            if (batch.isEmpty()) break
-            rows += batch
-            page++
-            if (batch.size < PAGE_LIMIT) break
-            offset += batch.size
-            pace()
+            cursor?.let { params["cursor"] = it }
+            val root = postForm(creds, PATH_TRADES, params)
+            Page(root.objectValues(ROW_PATHS), root.path("result").path("cursor").text(FIELD_NEXT))
         }
         val skips = SkipTally()
         val mapped = mutableListOf<RawFill>()
@@ -189,12 +180,12 @@ class KrakenSpotConnector(
     private companion object {
         const val PATH_TRADES = "/0/private/TradesHistory"
         const val PATH_ASSET_PAIRS = "/0/public/AssetPairs"
-        const val PAGE_LIMIT = 50 // TradesHistory's default and effective page size
         const val MAX_PAGES = 100
         const val XBT = "XBT"
         const val BTC = "BTC"
 
         val ROW_PATHS = listOf("result.trades")
+        val FIELD_NEXT = listOf("next")
         val FIELD_PAIR = listOf("pair")
         val FIELD_TIME = listOf("time")
         val FIELD_TYPE = listOf("type")
