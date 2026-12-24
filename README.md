@@ -235,7 +235,7 @@ cursor.
 
 ## Tech stack
 
-- **Backend**: Kotlin 2.4 · Spring Boot 4.1 (web, security, data-jpa, session-jdbc, actuator) ·
+- **Backend**: Kotlin 2.5 · Spring Boot 4.2 (web, security, data-jpa, session-jdbc, actuator) ·
   Java 25 · PostgreSQL + Flyway · Argon2 · Bucket4j · Apache PDFBox · Micrometer/Prometheus.
 - **Frontend**: React 19 · Vite 8 · TypeScript 7 · Tailwind 4 · TanStack Query · react-router 7 ·
   i18next · Recharts.
@@ -576,7 +576,7 @@ docker run --rm \
   --add-host host.docker.internal:host-gateway \
   -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
   -e TESTCONTAINERS_RYUK_DISABLED=true \
-  -w /workspace gradle:9.8.2-jdk25 gradle --no-daemon test
+  -w /workspace gradle:9.9.4-jdk25 gradle --no-daemon test
 ```
 
 On a host with a local Gradle + Docker, plain `gradle test` works directly. Integration tests

@@ -46,7 +46,7 @@ export function QuickSync() {
     syncAll.mutate(undefined, {
       onSuccess: (runs) => {
         const { key, params, tone } = summarizeSyncAll(runs, syncable);
-        showToast(t(key, params), tone);
+        showToast(t(key, params ?? {}), tone);
       },
       // Errors surface via the global mutation-cache toast with the API's specific message.
     });

@@ -76,7 +76,7 @@ export function DataSourcesCard({ profileId, profileName }: { profileId: string;
     syncAll.mutate(undefined, {
       onSuccess: (runs) => {
         const { key, params, tone } = summarizeSyncAll(runs, syncableSources(sources).length);
-        showToast(t(key, params), tone);
+        showToast(t(key, params ?? {}), tone);
       },
     });
 
